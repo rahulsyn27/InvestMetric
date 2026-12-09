@@ -177,16 +177,20 @@ class _StatementImportScreenState extends ConsumerState<StatementImportScreen> {
     }
   }
 
-  /// Links funds to AMFI scheme codes by ISIN so their NAVs refresh. Works
+  /// Links funds to AMFI scheme codes (by ISIN, else by exact name) so their
+  /// NAVs refresh. Works
   /// without internet too (then the codes are just left empty).
   Future<List<ImportItem>> _linkAmfiCodes(List<ImportItem> items) async {
     try {
       final navs = widget.loadNavs != null
           ? await widget.loadNavs!()
           : await ref.read(amfiNavsProvider.notifier).load();
-      final byIsin = schemesByIsin(navs);
+      final find = schemeFinder(navs);
       return [
-        for (final i in items) i.withSchemeCode(byIsin[i.isin ?? '']?.code),
+        for (final i in items)
+          i.type == AssetType.mutualFund || i.isin != null
+              ? i.withSchemeCode(find(i.isin, i.name)?.code)
+              : i,
       ];
     } catch (_) {
       return items;

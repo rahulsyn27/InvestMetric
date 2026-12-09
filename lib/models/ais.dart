@@ -36,6 +36,10 @@ class AisEntry {
   /// "Active", "Inactive"…
   final String status;
 
+  /// An "Inactive" line was replaced by a later one from the same payer
+  /// (e.g. a revised TDS return). AIS leaves it out of its totals.
+  bool get isActive => status.trim().toLowerCase() != 'inactive';
+
   Map<String, Object?> toMap() => {
     'quarter': quarter,
     'date': toIsoDate(date),
@@ -89,24 +93,40 @@ class AisRecord {
   final double tdsTotal;
   final double depositedTotal;
 
-  bool get isTds => code.toUpperCase().startsWith('TDS');
+  /// Salary annexure (Part B7, "TDS-Ann.II-SAL"): the same salary as the
+  /// TDS-192 row, so it isn't counted again as a TDS credit or income.
+  bool get isAnnexure => code.toUpperCase().contains('ANN.');
+
+  bool get isTds => code.toUpperCase().startsWith('TDS') && !isAnnexure;
   bool get isTcs => code.toUpperCase().startsWith('TCS');
   bool get isInterest => description.toLowerCase().contains('interest');
   bool get isSalary => description.toLowerCase().contains('salary');
 
-  double get tdsDeducted =>
-      entries.isEmpty ? tdsTotal : entries.fold(0, (s, e) => s + e.tdsDeducted);
-  double get tdsDeposited => entries.isEmpty
-      ? depositedTotal
-      : entries.fold(0, (s, e) => s + e.tdsDeposited);
+  /// The lines that count: AIS leaves "Inactive" (replaced) lines out of
+  /// its totals, so the app does too.
+  List<AisEntry> get activeEntries =>
+      entries.where((e) => e.isActive).toList();
 
-  /// Total amount; falls back to the sum of entries.
+  double get tdsDeducted {
+    final a = activeEntries;
+    return a.isEmpty ? tdsTotal : a.fold(0, (s, e) => s + e.tdsDeducted);
+  }
+
+  double get tdsDeposited {
+    final a = activeEntries;
+    return a.isEmpty ? depositedTotal : a.fold(0, (s, e) => s + e.tdsDeposited);
+  }
+
+  /// Total amount; falls back to the sum of the active lines.
   double get total =>
-      amount > 0 ? amount : entries.fold(0, (s, e) => s + e.amount);
+      amount > 0 ? amount : activeEntries.fold(0, (s, e) => s + e.amount);
 
-  DateTime? get lastDate => entries.isEmpty
-      ? null
-      : entries.map((e) => e.date).reduce((a, b) => a.isAfter(b) ? a : b);
+  DateTime? get lastDate {
+    final a = activeEntries;
+    return a.isEmpty
+        ? null
+        : a.map((e) => e.date).reduce((x, y) => x.isAfter(y) ? x : y);
+  }
 
   AisRecord copyWith({
     String? description,
@@ -169,6 +189,11 @@ class AisTaxPayment {
 
   /// "100" advance tax, "300" self-assessment tax, "400" regular assessment.
   final String minorHead;
+
+  /// Advance or self-assessment tax: paid towards this year's tax. Tax on
+  /// regular assessment settles an older demand, so it doesn't count.
+  bool get countsAsPaidForYear =>
+      minorHead.isEmpty || minorHead == '100' || minorHead == '300';
 
   String get label => switch (minorHead) {
     '100' => 'Advance tax',

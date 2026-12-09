@@ -98,6 +98,31 @@ final _periodRe = RegExp(
   r'(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(?:To|to|-)\s+(\d{1,2}-[A-Za-z]{3}-\d{4})',
 );
 final _numTok = RegExp(r'^\(?-?[\d,]*\d\.\d+\)?$');
+final _asOnRe = RegExp(
+  r'As\s+on\s+Date\s*:?\s*(\d{1,2}-[A-Za-z]{3}-\d{4})',
+  caseSensitive: false,
+);
+// Folio number, or a demat client ID ("12081600-33299050", "IN300239-12719367").
+final _folioTok = RegExp(r'^(?:\d[\d/]{4,}|\d{8}-\d{8}|IN\d{6}-\d{8})$');
+// A gain or percentage the summary prints beside a row: "10,857.46",
+// "(+10.90%)", "(1,490.42)" (some PDFs add a stray letter around brackets).
+final _sideFigure = RegExp(r'^[a-z]?\(?[+\-]?[\d,]*\d(?:\.\d+)?%?[a-z]?\)?$');
+
+/// Some summary PDFs come out with a stray letter before each bracket:
+/// "b(Formerly known as …b)" → "(Formerly known as …)".
+String _tidyBrackets(String name) => name.replaceAllMapped(
+  RegExp(r'([a-z])\(([^()]*?)\1\)'),
+  (m) => '(${m[2]})',
+);
+
+/// [text] without the figures printed at its end.
+String _withoutSideFigures(String text) {
+  final t = text.split(' ');
+  while (t.isNotEmpty && _sideFigure.hasMatch(t.last)) {
+    t.removeLast();
+  }
+  return t.join(' ');
+}
 
 DateTime? casDate(String s) {
   final m = _dateRe.firstMatch(s.trim());
@@ -176,6 +201,10 @@ MfCasResult parseMfCasLines(List<String> rawLines) {
   String? pendingName;
   CasScheme? current;
   var summaryRows = 0;
+  // MFCentral's summary: no ISIN, and a long name wraps around its row.
+  var plainSummary = false;
+  CasScheme? wrapped;
+  var above = '';
 
   for (final raw in rawLines) {
     final text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -185,6 +214,35 @@ MfCasResult parseMfCasLines(List<String> rawLines) {
     if (statementDate == null) {
       final p = _periodRe.firstMatch(text);
       if (p != null) statementDate = casDate(p[2]!);
+    }
+    if (statementDate == null) {
+      final a = _asOnRe.firstMatch(text);
+      if (a != null) statementDate = casDate(a[1]!);
+    }
+
+    if (text.contains('Scheme Details') &&
+        (text.contains('Folio No') || text.contains('Client Id'))) {
+      plainSummary = true;
+    }
+    if (plainSummary) {
+      final previous = above;
+      above = text;
+      final last = wrapped;
+      wrapped = null;
+      final row = _plainSummaryRow(text, amc: amc);
+      if (row != null) {
+        if (row.name.isEmpty) row.name = _withoutSideFigures(previous);
+        schemes.add(row);
+        summaryRows++;
+        wrapped = row;
+        continue;
+      }
+      // The end of a wrapped name sits on the line below the row.
+      final rest = _withoutSideFigures(text);
+      if (last != null && rest.isNotEmpty && rest != text) {
+        last.name = '${last.name} $rest'.trim();
+        continue;
+      }
     }
 
     if (RegExp(r'\bMutual\s+Fund\s*$', caseSensitive: false).hasMatch(text) &&
@@ -334,12 +392,56 @@ MfCasResult parseMfCasLines(List<String> rawLines) {
     }
   }
 
+  if (plainSummary) {
+    for (final s in schemes) {
+      s.name = _tidyBrackets(s.name);
+    }
+  }
   return MfCasResult(
     schemes: schemes,
     lines: texts,
     statementDate: statementDate,
     isSummary: summaryRows > 0 && summaryRows == schemes.length,
   );
+}
+
+/// A row of MFCentral's summary: folio, name, cost, units, NAV date, NAV
+/// and value; for funds held in demat, the client ID and no NAV date. The
+/// name can be empty when it wraps around the row.
+CasScheme? _plainSummaryRow(String text, {required String amc}) {
+  final t = text.split(' ');
+  if (t.length < 5 || !_folioTok.hasMatch(t.first)) return null;
+  final n = t.length;
+  bool num(int i) => i > 0 && _numTok.hasMatch(t[i]);
+  if (n >= 6 &&
+      casDate(t[n - 3]) != null &&
+      num(n - 1) &&
+      num(n - 2) &&
+      num(n - 4) &&
+      num(n - 5)) {
+    return CasScheme(
+        amc: amc,
+        folio: t.first,
+        name: t.sublist(1, n - 5).join(' '),
+      )
+      ..costValue = _num(t[n - 5])
+      ..closingUnits = _num(t[n - 4])
+      ..navDate = casDate(t[n - 3])
+      ..nav = _num(t[n - 2])
+      ..marketValue = _num(t[n - 1]);
+  }
+  if (num(n - 1) && num(n - 2) && num(n - 3) && num(n - 4)) {
+    return CasScheme(
+        amc: amc,
+        folio: t.first,
+        name: t.sublist(1, n - 4).join(' '),
+      )
+      ..costValue = _num(t[n - 4])
+      ..closingUnits = _num(t[n - 3])
+      ..nav = _num(t[n - 2])
+      ..marketValue = _num(t[n - 1]);
+  }
+  return null;
 }
 
 /// Turns CAS schemes into holdings to import. Fully redeemed schemes are

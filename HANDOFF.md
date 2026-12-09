@@ -323,7 +323,18 @@ always step 1.
     where its value comes from; `checks.dart` + the Checks screen list numbers that don't add up
     (transactions vs units, passbook differences, missing/old prices, AIS/26AS interest gaps);
     money is rounded to paise when saved.
-- **Quality:** `flutter analyze` reports no issues and **136 tests pass**.
+- **Quality:** `flutter analyze` reports no issues and **146 tests pass**.
+- **Real statements (Phase 2, Dec 2026):** six real AIS PDFs (2021-22 to 2026-27) read fully and add up. Fixes found on them, each with a made-up test in `test/ais_real_layout_test.dart`:
+  - Syncfusion crashed on every page because a font map wrote "fi" as `<0066 0069>`. `lib/logic/pdf_cmap_fix.dart` repairs the maps before reading (uses Syncfusion internals; re-check on upgrade).
+  - "Inactive" (replaced) TDS lines were added to the totals, which overstated TDS. Only active lines count now.
+  - Codes split after a hyphen (`SFT-17- LES(M)`, `TDS- Ann.II- SAL`) or with lower-case parts (`SFT-18(Pur)`) were skipped. That covered share and fund sales, MF purchases and the salary annexure.
+  - The salary annexure (Part B7) is not counted as TDS, so salary isn't doubled in the tax estimate.
+  - Part B3 payments with the heads in words are read; tax on an old demand (minor head 400) isn't counted as tax paid for the year.
+  - Also checked on real files (made-up tests in `test/statements_real_layout_test.dart`):
+    - **Form 26AS (older TRACES PDF):** the PDF library misreads its text positions, so rows came out jumbled and no TDS was read. The reader now also rebuilds rows from the text in drawing order (`form26asLinesFromText`) and keeps whichever reading finds more. Deductor totals are kept on the record (`tdsTotal`) so the checker can compare the lines with them.
+    - **MFCentral CAS summary:** no ISINs, and long names wrap above and below the row; a stray letter appears before brackets ("b(…b)"). All read now. Funds without an ISIN link to AMFI by exact name when it is unique (`schemeFinder` in `amfi.dart`).
+    - **NSDL's own CAS:** the DP name sits on the line above "DP ID: … Client ID: …" (no "DP Name:" label), the ISIN can be alone on its line, and names wrap above and below the row. All read now; the mutual fund folios and transactions in it are skipped (left to the MF CAS).
+  - Not supported yet: the **Motilal Oswal holdings PDF** (the broker importer takes Excel/CSV only, and this PDF comes out one letter at a time). It has the average buy price, which the NSDL CAS lacks.
 
 ---
 
@@ -332,9 +343,9 @@ always step 1.
 1. **The app has never run on a real phone.** The cloud machine had no Android SDK. Only the Dart
    code was compiled and tested. The first `flutter run` may surface Gradle or Android setup
    issues, which should be fixed then.
-2. **The AIS reader was tested on a fake PDF** built to match a screenshot of a real AIS, not on a
-   real AIS file. The real PDF may extract text in a different order. Fix this with the
-   "Copy text read from PDF" output, with PAN and names hidden.
+2. **Readers are checked on one person's real statements only** (AIS, Form 26AS, MFCentral CAS
+   summary, NSDL CAS). Other layouts (CDSL's CAS, the detailed CAMS/KFintech CAS, a newer 26AS)
+   may differ. Check new files with `test/real_statements_test.dart` (section on Phase 2).
 3. **Interest figures are estimates** (days ÷ 365, standard compounding). They're usually within a
    few rupees of the bank, but banks round and post interest on their own schedules.
 4. **iOS is not set up in Firebase.** `firebase_options.dart` throws on iOS.
@@ -376,6 +387,16 @@ flutter test
 ```bash
 flutter run
 ```
+
+### Checking the readers on real statements (Phase 2)
+
+Real statements live outside the repo in `~/InvestMetric-statements`, with their PDF passwords in `passwords.txt` there (`file name: password`, or `*: password`). They are never copied into the repo or uploaded. `test/real_statements_test.dart` reads every file there and checks each one against its own totals: MF CAS units and values, demat quantity × price, AIS / 26AS line totals, and broker rows read or skipped. It is skipped unless the folder is given:
+
+```bash
+REAL_STATEMENTS=~/InvestMetric-statements flutter test test/real_statements_test.dart
+```
+
+When a real file reads wrongly, fix the reader, then add a made-up fixture with the same layout to `test/support/` so the fix is kept by the normal tests.
 
 ### Manual test checklist (on the phone)
 

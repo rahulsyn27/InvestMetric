@@ -72,9 +72,13 @@ DateTime? _dmy(String s) {
   return DateTime(int.parse(m[3]!), int.parse(m[2]!), int.parse(m[1]!));
 }
 
+// Information codes as the PDF gives them, once the pieces split by the
+// extractor are joined: "TDS-192", "SFT-016(SB)", "SFT-18(Pur)",
+// "SFT-17-LES(M)", "TDS-Ann.II-SAL".
 final _infoCode = RegExp(
-  r'^[A-Z]{2,5}-[A-Z0-9]+(?:-[A-Z0-9]+)*(?:\([A-Z0-9]+\))?$',
+  r'^[A-Z]{2,5}-[A-Za-z0-9.]+(?:-[A-Za-z0-9.]+)*(?:\([A-Za-z0-9]+\))?$',
 );
+final _codeStart = RegExp(r'^[A-Z]{2,5}-');
 final _amount = RegExp(r'^-?[\d,]+(?:\.\d+)?$');
 final _tan = RegExp(r'^(.*?)\s*\(([A-Z]{4}\d{5}[A-Z])\)\s*$');
 final _partHeading = RegExp(r'^Part\s+([A-Z]\d*)\b', caseSensitive: false);
@@ -90,6 +94,25 @@ final _detailRow = RegExp(
 final _refundRow = RegExp(
   r'^\d+\s+(\d{4}-\d{2})\s+(\S+)\s+(.+?)\s+([\d,]+(?:\.\d+)?)\s+(\d{2}/\d{2}/\d{4})\s*$',
 );
+// Part B3 with the heads in words:
+// "1 2017-18 Income Tax Outstanding 2 0 0 0 2 0005087 28/08/2023 …"
+final _paymentWordsRow = RegExp(
+  r'^\d+\s+(\d{4}-\d{2})\s+([A-Za-z][A-Za-z ()/\-]*?)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)\s+\d{7}\s+(\d{2}/\d{2}/\d{4})',
+);
+
+/// Minor head code from its name: 100 advance, 300 self-assessment,
+/// 400 regular assessment / demand; "0" when unclear (not counted as paid
+/// for the year).
+String _minorHeadFromWords(String heads) {
+  final h = heads.toLowerCase();
+  if (h.contains('advance')) return '100';
+  if (h.contains('self')) return '300';
+  if (h.contains('regular') || h.contains('outstanding') || h.contains('demand')) {
+    return '400';
+  }
+  return '0';
+}
+
 final _paymentRow = RegExp(
   r'^\d+\s+(\d{4}-\d{2})\s+(\d{4})\s+(\d{3})\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)\s+\d{7}\s+(\d{2}/\d{2}/\d{4})',
 );
@@ -208,10 +231,18 @@ AisParseResult parseAis(List<List<PdfWord>> lines) {
     final words = line.map((w) => w.text).toList();
 
     // Information row: "1  TDS-392  Salary received (Section 392)  JSW … (TAN)  6  11,14,164"
-    if (words.length >= 4 &&
+    // The extractor may split a code after a hyphen: "SFT-17-" "LES(M)".
+    var codeEnd = 2;
+    var code = words.length > 1 ? words[1] : '';
+    if (_codeStart.hasMatch(code)) {
+      while (code.endsWith('-') && codeEnd < words.length) {
+        code += words[codeEnd++];
+      }
+    }
+    if (words.length >= codeEnd + 2 &&
         int.tryParse(words[0]) != null &&
-        _infoCode.hasMatch(words[1])) {
-      final rest = line.sublist(2);
+        _infoCode.hasMatch(code)) {
+      final rest = line.sublist(codeEnd);
       // Trailing numbers: count and amount.
       final nums = <PdfWord>[];
       for (var i = rest.length - 1; i >= 0 && nums.length < 2; i--) {
@@ -250,7 +281,7 @@ AisParseResult parseAis(List<List<PdfWord>> lines) {
       records.add(
         AisRecord(
           part: part,
-          code: words[1],
+          code: code,
           description: description.trim(),
           source: source.trim(),
           tan: tan,
@@ -296,6 +327,17 @@ AisParseResult parseAis(List<List<PdfWord>> lines) {
         );
         continue;
       }
+      final w = _paymentWordsRow.firstMatch(text);
+      if (w != null) {
+        payments.add(
+          AisTaxPayment(
+            date: _dmy(w[8]!)!,
+            amount: _num(w[7]!) ?? 0,
+            minorHead: _minorHeadFromWords(w[2]!),
+          ),
+        );
+        continue;
+      }
     }
 
     if (part == 'B4') {
@@ -311,6 +353,14 @@ AisParseResult parseAis(List<List<PdfWord>> lines) {
         );
         continue;
       }
+    }
+
+    // Any other table header ("SR. NO. QUARTER …", "SR. NO. EMPLOYMENT START
+    // DATE …") ends the row above: its own wrapped heading words must not be
+    // taken as more source text.
+    if (text.toUpperCase().startsWith('SR. NO')) {
+      currentHasDetails = true;
+      continue;
     }
 
     // Wrapped description / source text of the row above.

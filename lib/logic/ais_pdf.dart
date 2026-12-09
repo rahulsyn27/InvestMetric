@@ -4,6 +4,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/member.dart';
 import 'ais_parser.dart';
+import 'pdf_cmap_fix.dart';
 
 enum AisPdfError { needsPassword, wrongPassword, unreadable }
 
@@ -34,7 +35,29 @@ String? aisPasswordFor(Member m) {
 }
 
 /// Opens the (password-protected) AIS PDF and reads its words with positions.
-List<PdfWord> readPdfWords(Uint8List bytes, {String? password}) {
+List<PdfWord> readPdfWords(Uint8List bytes, {String? password}) =>
+    readPdfContent(bytes, password: password).words;
+
+/// What a PDF holds as text: words with their positions, and the plain text
+/// in the order the PDF draws it.
+class PdfContent {
+  const PdfContent(this.words, this.text);
+
+  final List<PdfWord> words;
+
+  /// Text in drawing order, a piece per line. Some PDFs carry positions the
+  /// library misreads (older TRACES Form 26AS): rows come out jumbled when
+  /// grouped by position, while this order is still right.
+  final String text;
+}
+
+/// Opens a PDF (with or without a password) and reads its text. With
+/// [withText] the plain text is read too.
+PdfContent readPdfContent(
+  Uint8List bytes, {
+  String? password,
+  bool withText = false,
+}) {
   final PdfDocument doc;
   try {
     doc = (password == null || password.isEmpty)
@@ -55,7 +78,9 @@ List<PdfWord> readPdfWords(Uint8List bytes, {String? password}) {
     throw AisPdfException(AisPdfError.unreadable, e);
   }
   try {
-    final lines = PdfTextExtractor(doc).extractTextLines();
+    repairToUnicodeMaps(doc);
+    final extractor = PdfTextExtractor(doc);
+    final lines = extractor.extractTextLines();
     final words = <PdfWord>[];
     for (final line in lines) {
       for (final w in line.wordCollection) {
@@ -73,7 +98,7 @@ List<PdfWord> readPdfWords(Uint8List bytes, {String? password}) {
         );
       }
     }
-    return words;
+    return PdfContent(words, withText ? extractor.extractText() : '');
   } catch (e) {
     throw AisPdfException(AisPdfError.unreadable, e);
   } finally {

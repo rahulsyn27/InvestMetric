@@ -31,6 +31,24 @@ Map<String, AmfiScheme> schemesByIsin(Iterable<AmfiScheme> all) => {
     for (final i in s.isins) i: s,
 };
 
+/// Finds the AMFI scheme for an imported fund: by ISIN, else by its exact
+/// name (ignoring case and punctuation) when only one scheme has that name.
+/// MFCentral's CAS summary has no ISINs, and its names are AMFI's.
+AmfiScheme? Function(String? isin, String name) schemeFinder(
+  Iterable<AmfiScheme> all,
+) {
+  final byIsin = schemesByIsin(all);
+  final byName = <String, AmfiScheme?>{};
+  for (final s in all) {
+    final k = _nameKey(s.name);
+    byName[k] = byName.containsKey(k) ? null : s; // null: not unique
+  }
+  return (isin, name) => byIsin[isin ?? ''] ?? byName[_nameKey(name)];
+}
+
+String _nameKey(String name) =>
+    name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+
 const _months = {
   'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6, //
   'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,

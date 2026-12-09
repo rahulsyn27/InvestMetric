@@ -59,18 +59,143 @@ AisParseResult readForm26as(
     final text = utf8.decode(bytes, allowMalformed: true);
     return parseForm26asText(text);
   }
-  List<PdfWord> words;
+  PdfContent content;
   try {
     // Some TRACES downloads have no password: try without one first.
-    words = readPdfWords(bytes);
+    content = readPdfContent(bytes, withText: true);
   } on AisPdfException catch (e) {
     if (e.error != AisPdfError.needsPassword) rethrow;
     if (password == null || password.isEmpty) rethrow;
-    words = readPdfWords(bytes, password: password);
+    content = readPdfContent(bytes, password: password, withText: true);
   }
-  return parseForm26asLines([
-    for (final line in groupIntoLines(words)) line.map((w) => w.text).join(' '),
+  final byPosition = parseForm26asLines([
+    for (final line in groupIntoLines(content.words))
+      line.map((w) => w.text).join(' '),
   ]);
+  // Older TRACES PDFs carry text positions the PDF library misreads, so the
+  // rows above come out jumbled. Their drawing order is still right: read
+  // that too and keep whichever finds more.
+  final byOrder = parseForm26asLines(form26asLinesFromText(content.text));
+  return _found(byOrder) > _found(byPosition) ? byOrder : byPosition;
+}
+
+int _found(AisParseResult r) =>
+    r.records.fold<int>(0, (n, x) => n + 1 + x.entries.length) +
+    r.payments.length +
+    r.refunds.length;
+
+/// Rebuilds Form 26AS rows from text in drawing order, where each table
+/// cell comes as its own piece: "1", "192", "31-", "Mar-2020", "F", …
+/// Rows are found by their shape (serial number, then section and date, or
+/// a deductor name and TAN, …); the text between them is kept as is.
+List<String> form26asLinesFromText(String text) {
+  final raw = text.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+  // Join cells the PDF wrapped: "31-" "Mar-2020", "18951." "00".
+  final t = <String>[];
+  for (var i = 0; i < raw.length; i++) {
+    final a = raw[i];
+    final b = i + 1 < raw.length ? raw[i + 1] : '';
+    if ((RegExp(r'^\d{1,2}-$').hasMatch(a) &&
+            RegExp(r'^[A-Za-z]{3}-\d{4}$').hasMatch(b)) ||
+        (RegExp(r'^[\d,]+\.$').hasMatch(a) &&
+            RegExp(r'^\d{1,2}$').hasMatch(b))) {
+      t.add('$a$b');
+      i++;
+    } else {
+      t.add(a);
+    }
+  }
+  bool amount(int i) =>
+      i < t.length && RegExp(r'^-?[\d,]+\.\d+$').hasMatch(t[i]);
+  bool amounts3(int i) => amount(i) && amount(i + 1) && amount(i + 2);
+  bool isInt(int i) => i < t.length && RegExp(r'^\d{1,4}$').hasMatch(t[i]);
+  bool isDate(int i) => i < t.length && _date(t[i]) != null;
+
+  final out = <String>[];
+  var loose = <String>[];
+  void flush() {
+    if (loose.isNotEmpty) out.add(loose.join(' '));
+    loose = [];
+  }
+
+  void row(int from, int to) {
+    flush();
+    out.add(t.sublist(from, to).join(' '));
+  }
+
+  var i = 0;
+  while (i < t.length) {
+    // "PART A - …", "Part D - …"
+    if (t[i].toUpperCase() == 'PART' &&
+        i + 1 < t.length &&
+        RegExp(r'^(?:[A-H]\d?|[IVX]+)$').hasMatch(t[i + 1])) {
+      flush();
+      loose.add(t[i]);
+      i++;
+      continue;
+    }
+    if (isInt(i)) {
+      // Credit: "1 192 31-Mar-2020 F 24-Jun-2020 - 108510.00 27100.00 27100.00"
+      if (i + 1 < t.length && _sectionRe.hasMatch(t[i + 1]) && isDate(i + 2)) {
+        final end = [
+          for (var j = i + 3; j <= i + 8; j++)
+            if (amounts3(j)) j,
+        ].firstOrNull;
+        if (end != null) {
+          row(i, end + 3);
+          i = end + 3;
+          continue;
+        }
+      }
+      // Deductor: "1 JSW TECHNO … LIMITED BLRJ04698B 1404474.00 153876.00 153876.00"
+      final tanAt = [
+        for (var j = i + 2; j <= i + 25 && j < t.length; j++)
+          if (_tanRe.hasMatch(t[j])) j,
+      ].firstOrNull;
+      if (tanAt != null &&
+          amounts3(tanAt + 1) &&
+          ![for (var j = i + 1; j < tanAt; j++) j].any(amount)) {
+        row(i, tanAt + 4);
+        i = tanAt + 4;
+        continue;
+      }
+      // Tax paid: "1 0021 100 15000.00 … 0510308 14-Sep-2026 12345"
+      if (i + 2 < t.length &&
+          RegExp(r'^00\d{2}$').hasMatch(t[i + 1]) &&
+          RegExp(r'^\d{3}$').hasMatch(t[i + 2])) {
+        final bsr = [
+          for (var j = i + 3; j <= i + 12 && j < t.length; j++)
+            if (RegExp(r'^\d{7}$').hasMatch(t[j])) j,
+        ].firstOrNull;
+        if (bsr != null && isDate(bsr + 1)) {
+          final end =
+              isInt(bsr + 2) ||
+                  (bsr + 2 < t.length && RegExp(r'^\d+$').hasMatch(t[bsr + 2]))
+              ? bsr + 3
+              : bsr + 2;
+          row(i, end);
+          i = end;
+          continue;
+        }
+      }
+      // Refund: "1 2025-26 ECS … 61480.00 1200.00 30-Oct-2026"
+      if (i + 1 < t.length && _yearRe.hasMatch(t[i + 1])) {
+        final dateAt = [
+          for (var j = i + 2; j <= i + 12 && j < t.length; j++)
+            if (isDate(j)) j,
+        ].firstOrNull;
+        if (dateAt != null) {
+          row(i, dateAt + 1);
+          i = dateAt + 1;
+          continue;
+        }
+      }
+    }
+    loose.add(t[i]);
+    i++;
+  }
+  flush();
+  return out;
 }
 
 /// Reads TRACES' text export (fields separated by `^`).
@@ -393,6 +518,9 @@ AisParseResult parseForm26asLines(List<String> rawLines) {
           tan: d.tan,
           count: entries.length,
           amount: entries.fold(0.0, (s, e) => s + e.amount),
+          // The deductor's own totals, kept to check the lines against.
+          tdsTotal: bySection.length == 1 ? d.tds : 0,
+          depositedTotal: bySection.length == 1 ? d.deposited : 0,
           entries: entries,
         ),
       );

@@ -41,7 +41,9 @@ class AisSection extends ConsumerWidget {
         .where((r) => r.isInterest)
         .fold(0.0, (a, r) => a + r.tdsDeducted);
     final otherTds = s.totalTds - salaryTds - interestTds;
-    final paid = s.payments.fold(0.0, (a, p) => a + p.amount);
+    final paid = s.payments
+        .where((p) => p.countsAsPaidForYear)
+        .fold(0.0, (a, p) => a + p.amount);
     final comparisons = compareInterest(
       statement: s,
       investments: investments,

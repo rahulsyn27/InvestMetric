@@ -247,4 +247,6 @@ TaxEstimate estimateTax({
 }
 
 double _paid(List<AisTaxPayment>? payments) =>
-    (payments ?? const <AisTaxPayment>[]).fold(0.0, (a, p) => a + p.amount);
+    (payments ?? const <AisTaxPayment>[])
+        .where((p) => p.countsAsPaidForYear)
+        .fold(0.0, (a, p) => a + p.amount);
