@@ -82,8 +82,8 @@ class ImportHubScreen extends ConsumerWidget {
             icon: Icons.table_chart_outlined,
             title: 'Broker or Excel file',
             text:
-                'Holdings file from Motilal Oswal, Zerodha, Groww…, or your own '
-                'spreadsheet. Includes what you paid.',
+                'Holdings file (Excel, CSV or Motilal Oswal\'s PDF) from your '
+                'broker, or your own spreadsheet. Includes what you paid.',
             onTap: () => open(SpreadsheetImportScreen(memberId: selected)),
           ),
           const SizedBox(height: 10),

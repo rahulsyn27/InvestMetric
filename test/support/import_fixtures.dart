@@ -222,6 +222,51 @@ Uint8List buildDematCasFixturePdf({String password = casPassword}) {
   return _pdf(rows, password);
 }
 
+/// A Motilal Oswal style "Holding Report" PDF (made-up data): sector in the
+/// first column, names wrapped over several lines, figures on the ISIN's
+/// line with "-" for empty short / long term columns.
+Uint8List buildBrokerHoldingsFixturePdf({String password = casPassword}) {
+  var y = 0.0;
+  final rows = <(double, List<(double, String)>)>[];
+  void add(List<(double, String)> cells) {
+    rows.add((y, cells));
+    y += 13;
+  }
+
+  add([(0, 'Holding Report All Products')]);
+  add([(0, 'DIRECT EQUITY')]);
+  add([
+    (10, 'Sector'),
+    (80, 'Security'),
+    (150, 'ISIN'),
+    (200, 'ST Qty'),
+    (330, 'Qty'),
+    (360, 'Avg Price'),
+    (420, 'Market Value'),
+  ]);
+  add([(0, 'Banks'), (55, 'SOME BANK')]);
+  add([
+    (125, 'INE000A01011'),
+    (
+      200,
+      '- - - 750 20.11 15,083.80 750 20.11 15,083.80 17.73 13,297.50 - (1786.30)',
+    ),
+  ]);
+  add([(55, 'LIMITED')]);
+  add([(0, 'Auto Parts'), (55, 'WHEEL MOTORS LTD-')]);
+  add([(55, '(FORMERLY WHEEL')]);
+  add([
+    (125, 'INE000B01022'),
+    (
+      200,
+      '100 84.00 10,000.00 - - - 100 84.00 8,400.00 100.00 10,000.00 - 1,600.00',
+    ),
+  ]);
+  add([(55, 'AUTO LTD)')]);
+  add([(0, 'Equity Total - - - 23,483.80 - 23,297.50')]);
+  return _pdf(rows, password);
+}
+
 /// A Zerodha-style holdings CSV with a title line above the headers.
 const zerodhaCsv = '''
 Holdings as on 31-Oct-2026

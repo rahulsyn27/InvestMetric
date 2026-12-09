@@ -323,7 +323,7 @@ always step 1.
     where its value comes from; `checks.dart` + the Checks screen list numbers that don't add up
     (transactions vs units, passbook differences, missing/old prices, AIS/26AS interest gaps);
     money is rounded to paise when saved.
-- **Quality:** `flutter analyze` reports no issues and **146 tests pass**.
+- **Quality:** `flutter analyze` reports no issues and **148 tests pass**.
 - **Real statements (Phase 2, Dec 2026):** six real AIS PDFs (2021-22 to 2026-27) read fully and add up. Fixes found on them, each with a made-up test in `test/ais_real_layout_test.dart`:
   - Syncfusion crashed on every page because a font map wrote "fi" as `<0066 0069>`. `lib/logic/pdf_cmap_fix.dart` repairs the maps before reading (uses Syncfusion internals; re-check on upgrade).
   - "Inactive" (replaced) TDS lines were added to the totals, which overstated TDS. Only active lines count now.
@@ -334,7 +334,7 @@ always step 1.
     - **Form 26AS (older TRACES PDF):** the PDF library misreads its text positions, so rows came out jumbled and no TDS was read. The reader now also rebuilds rows from the text in drawing order (`form26asLinesFromText`) and keeps whichever reading finds more. Deductor totals are kept on the record (`tdsTotal`) so the checker can compare the lines with them.
     - **MFCentral CAS summary:** no ISINs, and long names wrap above and below the row; a stray letter appears before brackets ("b(…b)"). All read now. Funds without an ISIN link to AMFI by exact name when it is unique (`schemeFinder` in `amfi.dart`).
     - **NSDL's own CAS:** the DP name sits on the line above "DP ID: … Client ID: …" (no "DP Name:" label), the ISIN can be alone on its line, and names wrap above and below the row. All read now; the mutual fund folios and transactions in it are skipped (left to the MF CAS).
-  - Not supported yet: the **Motilal Oswal holdings PDF** (the broker importer takes Excel/CSV only, and this PDF comes out one letter at a time). It has the average buy price, which the NSDL CAS lacks.
+    - **Motilal Oswal "Holding Report" PDF:** every letter comes out as its own word, and names wrap over many lines. `lib/logic/broker_pdf.dart` joins letters into words (`joinLetters`) and finds each row by its ISIN plus five figures where qty × avg price ≈ invested and qty × market price ≈ value. The rows go into the broker-file import (`SpreadsheetImportScreen` now takes PDFs and asks for the password, which is the PAN in capitals), so the average buy price comes in.
 
 ---
 
@@ -344,7 +344,7 @@ always step 1.
    code was compiled and tested. The first `flutter run` may surface Gradle or Android setup
    issues, which should be fixed then.
 2. **Readers are checked on one person's real statements only** (AIS, Form 26AS, MFCentral CAS
-   summary, NSDL CAS). Other layouts (CDSL's CAS, the detailed CAMS/KFintech CAS, a newer 26AS)
+   summary, NSDL CAS, Motilal holdings PDF). Other layouts (CDSL's CAS, the detailed CAMS/KFintech CAS, a newer 26AS)
    may differ. Check new files with `test/real_statements_test.dart` (section on Phase 2).
 3. **Interest figures are estimates** (days ÷ 365, standard compounding). They're usually within a
    few rupees of the bank, but banks round and post interest on their own schedules.

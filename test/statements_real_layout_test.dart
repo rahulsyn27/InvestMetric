@@ -2,7 +2,9 @@
 // MFCentral CAS summary and NSDL's own CAS. Rebuilt here with made-up names
 // and amounts so the fixes stay fixed.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:invest_tracker/logic/ais_parser.dart';
 import 'package:invest_tracker/logic/amfi.dart';
+import 'package:invest_tracker/logic/broker_pdf.dart';
 import 'package:invest_tracker/logic/demat_cas_parser.dart';
 import 'package:invest_tracker/logic/form26as_parser.dart';
 import 'package:invest_tracker/logic/mf_cas_parser.dart';
@@ -213,4 +215,67 @@ PART C - Details of Tax Paid (other than TDS or TCS)
     expect(cdsl.map((h) => h.quantity), [100, 20, 10]);
     expect(cdsl.every((h) => h.quantity * h.price! == h.value), isTrue);
   });
+
+  test(
+    'broker holdings PDF: letters joined, names wrapped, figures checked',
+    () {
+      // Every letter is its own word, as in Motilal Oswal's PDF.
+      List<PdfWord> line(double y, List<(double, String)> cells) => [
+        for (final (x, text) in cells)
+          for (final (i, ch) in text.split('').indexed)
+            if (ch != ' ') PdfWord(ch, x + i * 4, y, width: 4, height: 8),
+      ];
+      final lines = [
+        line(0, [
+          (10, 'Sector'),
+          (80, 'Security'),
+          (150, 'ISIN'),
+          (200, 'Qty'),
+        ]),
+        line(10, [(0, 'Banks'), (55, 'SOME BANK')]),
+        line(20, [
+          (125, 'INE000A01011'),
+          (
+            200,
+            '- - - 750 20.11 15,083.80 750 20.11 15,083.80 17.73 13,297.50',
+          ),
+        ]),
+        line(30, [(55, 'LIMITED')]),
+        line(40, [(0, 'Auto'), (55, 'WHEEL MOTORS LTD-')]),
+        line(50, [(55, '(FORMERLY WHEEL')]),
+        line(60, [
+          (125, 'INE000B01022'),
+          (
+            200,
+            '100 84.00 10,000.00 - - - 100 84.00 8,400.00 100.00 10,000.00',
+          ),
+        ]),
+        line(70, [(55, 'AUTO LTD)')]),
+        line(80, [(0, 'Equity Total 23,483.80')]),
+      ].map(joinLetters).toList();
+      expect(lines[1].map((w) => w.text), ['Banks', 'SOME', 'BANK']);
+      final rows = brokerHoldingsRows(lines);
+      expect(rows.first, brokerPdfHeader);
+      expect(rows.sublist(1), [
+        [
+          'SOME BANK LIMITED',
+          'INE000A01011',
+          '750',
+          '20.11',
+          '15,083.80',
+          '17.73',
+          '13,297.50',
+        ],
+        [
+          'WHEEL MOTORS LTD',
+          'INE000B01022',
+          '100',
+          '84.00',
+          '8,400.00',
+          '100.00',
+          '10,000.00',
+        ],
+      ]);
+    },
+  );
 }

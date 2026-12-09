@@ -213,7 +213,7 @@ void main() {
         pickFile: () async => ('holdings.csv', csv),
       ),
     );
-    await tester.tap(find.text('Choose CSV or Excel file'));
+    await tester.tap(find.text('Choose Excel, CSV or PDF file'));
     await tester.pumpAndSettle();
     expect(find.text('Columns'), findsOneWidget);
     expect(find.text('Instrument'), findsOneWidget);
@@ -239,7 +239,7 @@ void main() {
         pickFile: () async => ('holdings.csv', csv),
       ),
     );
-    await tester.tap(find.text('Choose CSV or Excel file'));
+    await tester.tap(find.text('Choose Excel, CSV or PDF file'));
     await tester.pumpAndSettle();
     expect(
       find.text('Using the columns you chose last time for this file type.'),
@@ -257,6 +257,41 @@ void main() {
     expect(find.text('TCS'), findsOneWidget);
   });
 
+  testWidgets('Motilal Oswal holdings PDF with a password', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 1400));
+    final repo = InMemoryRepository(members: const [_self]);
+    final pdf = buildBrokerHoldingsFixturePdf();
+    await _open(
+      tester,
+      repo,
+      SpreadsheetImportScreen(pickFile: () async => ('holdings.pdf', pdf)),
+    );
+    await tester.tap(find.text('Choose Excel, CSV or PDF file'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('This PDF is password protected. Enter its password below.'),
+      findsOneWidget,
+    );
+    await tester.enterText(find.byType(TextField), 'WRONG1234X');
+    await tester.tap(find.text('Open PDF'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Wrong password'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), casPassword);
+    await tester.tap(find.text('Open PDF'));
+    await tester.pumpAndSettle();
+    expect(find.text('Columns'), findsOneWidget);
+    await _scrollTo(tester, find.text('Import 2 holdings'));
+    await tester.tap(find.text('Import 2 holdings'));
+    await tester.pumpAndSettle();
+    final bank = repo.investments.firstWhere((i) => i.isin == 'INE000A01011');
+    expect(bank.name, 'SOME BANK LIMITED');
+    expect(bank.units, 750);
+    expect(bank.avgCost, 20.11);
+    final wheel = repo.investments.firstWhere((i) => i.isin == 'INE000B01022');
+    expect(wheel.units, 100);
+    expect(wheel.avgCost, 84);
+  });
+
   testWidgets('undo from import history', (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 1000));
     final repo = InMemoryRepository(members: const [_self]);
@@ -266,7 +301,7 @@ void main() {
       repo,
       SpreadsheetImportScreen(pickFile: () async => ('zerodha.csv', csv)),
     );
-    await tester.tap(find.text('Choose CSV or Excel file'));
+    await tester.tap(find.text('Choose Excel, CSV or PDF file'));
     await tester.pumpAndSettle();
     await _scrollTo(tester, find.text('Import 2 holdings'));
     await tester.tap(find.text('Import 2 holdings'));

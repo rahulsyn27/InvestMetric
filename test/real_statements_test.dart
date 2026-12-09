@@ -19,6 +19,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:invest_tracker/logic/ais_parser.dart';
 import 'package:invest_tracker/logic/ais_pdf.dart';
+import 'package:invest_tracker/logic/broker_pdf.dart';
 import 'package:invest_tracker/logic/demat_cas_parser.dart';
 import 'package:invest_tracker/logic/form26as_parser.dart';
 import 'package:invest_tracker/logic/mf_cas_parser.dart';
@@ -243,8 +244,10 @@ Report _ais(AisParseResult r, String kind) {
   );
 }
 
-Report _sheet(Uint8List bytes, String name) {
-  final rows = readSpreadsheet(bytes, name);
+Report _sheet(Uint8List bytes, String name) =>
+    _rows(readSpreadsheet(bytes, name), 'Broker / Excel');
+
+Report _rows(Sheet rows, String kind) {
   final header = findHeaderRow(rows);
   final mapping = <int, Field>{
     for (var i = 0; i < rows[header].length; i++)
@@ -267,7 +270,7 @@ Report _sheet(Uint8List bytes, String name) {
     if (i.units <= 0) problems.add('${i.name}: units ${i.units}');
   }
   return (
-    kind: 'Broker / Excel',
+    kind: kind,
     facts: [
       '${items.length} holdings',
       'columns: ${mapping.values.map((f) => f.label).join(', ')}',
@@ -290,6 +293,12 @@ Report _read(File f, String? pw) {
   }
   if (lower.contains('ais')) {
     return _ais(readAisPdf(bytes, password: pw), 'AIS');
+  }
+  if (lower.contains('holding') || lower.contains('portfolio')) {
+    final rows = readBrokerHoldingsPdf(bytes, password: pw);
+    final r = _rows(rows, 'Broker holdings PDF');
+    if (rows.length < 2) r.problems.add('no holdings read');
+    return r;
   }
   if (lower.contains('nsdl') ||
       lower.contains('cdsl') ||
