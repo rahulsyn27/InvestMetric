@@ -5,6 +5,7 @@ import 'data/providers.dart';
 import 'models/member.dart';
 import 'theme/app_theme.dart';
 import 'ui/home_shell.dart';
+import 'ui/safety.dart';
 import 'ui/sign_in_screen.dart';
 
 class InvestTrackerApp extends ConsumerWidget {
@@ -75,7 +76,9 @@ class _SelfProfileBootstrapState extends ConsumerState<_SelfProfileBootstrap> {
             ),
           );
     });
-    return const HomeShell();
+    // Phone reminders follow the data while they are switched on.
+    ref.watch(reminderSyncProvider);
+    return const AppLockGate(child: HomeShell());
   }
 }
 

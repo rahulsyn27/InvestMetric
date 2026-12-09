@@ -41,6 +41,43 @@ the family, in one app.
   - banks that haven't reported yet
 
   The PDF and password never leave the phone. Only the amounts are saved.
+- **Form 26AS import (Form 168 from 2026-27).** Pick the Form 26AS PDF or text file from TRACES.
+  The password (date of birth as DDMMYYYY) is filled in from the member's profile, and files
+  without a password open too. The app reads TDS by deductor and section, 15G/15H entries, TCS,
+  tax paid and refunds, and compares bank interest with the app, as it does for AIS.
+- **Tax estimate.** For each member and year: salary (from 26AS/AIS), interest, pension and other
+  reported income → new-regime tax with the 87A rebate and cess → minus TDS, TCS and tax already
+  paid → what is still to pay or the refund due. Capital gains and surcharge are not included yet.
+- **Pensions and annuities** from LIC, SBI Life, ICICI Prudential Life or any insurer. Enter the
+  purchase price and the annuity rate from the policy, and pick monthly, quarterly, half-yearly or
+  yearly payouts. The app shows each payout, the yearly total, the return if payouts are
+  reinvested, a comparison of all four frequencies, pension received so far and in each tax year,
+  and the next payout in the calendar.
+- **Trading accounts** (Motilal Oswal, Zerodha and others): broker, client code, demat ID and cash
+  balance. Shares, funds and gold ETFs can be marked as held in an account, and the account page
+  shows cash + holdings together. Entered by hand; no broker login is stored.
+- **Import holdings** (Holdings → import icon):
+  - **Mutual fund CAS** from CAMS / KFintech / MFCentral (PDF): every folio, units, cost, NAV and
+    every transaction (kept for XIRR later). Funds are linked to AMFI codes by ISIN so their NAVs
+    refresh; a running SIP is detected.
+  - **Demat CAS** from NSDL / CDSL (PDF, password = PAN in capitals): shares, ETFs, SGBs in each
+    demat account, grouped into trading accounts by broker (e.g. Motilal Oswal).
+  - **Broker or Excel file** (CSV or .xlsx: Motilal Oswal, Zerodha, Groww… or your own sheet). The
+    app guesses which column is which, you can correct it, and it remembers that layout.
+  - Importing again never duplicates: holdings are matched by ISIN, folio, scheme code or name and
+    updated. Every import can be **undone** from Import history.
+  - Holdings without a purchase price (from a demat CAS) show **"cost unknown"**: they count in net
+    worth but not in gains until the cost is added.
+- **Transactions, XIRR and capital gains.** Record buys, sales, dividends, bonuses and splits (or
+  import them from a CAS). XIRR for every holding, member and the family; FIFO capital gains by tax
+  treatment with loss set-off and grandfathering; "book gains tax-free" suggestions; CSV export.
+- **More assets:** loans (net worth = assets − loans), term / health cover, US and foreign stocks
+  (with live USD/INR), crypto (CoinGecko prices), ESOPs, SIFs, REITs / InvITs, gratuity, pledged
+  units and nominees on every holding.
+- **Insights & planning:** goals with inflation, target allocation, liquidity, concentration,
+  regular-plan commission, net worth chart, "what if markets fall", prepay vs invest, retirement.
+- **Safety:** phone reminders, privacy mode (hide amounts), fingerprint app lock, nominee check,
+  emergency asset map PDF, export all data, delete all data.
 - **Free mutual fund prices.** Tap refresh on Holdings to pull today's NAVs from AMFI's public file.
   There's no server and no cost. Stock prices are updated by hand.
 - **Themes.** Dark navy theme by default, plus light and auto modes.
@@ -49,6 +86,8 @@ Tax numbers live in [`lib/core/tax_rules.dart`](lib/core/tax_rules.dart), so the
 update after a Budget.
 
 ## Roadmap
+
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for every planned feature and its order.
 
 - **Phase 2:**
   - Import the mutual fund CAS PDF.

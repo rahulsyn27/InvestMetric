@@ -133,7 +133,9 @@ List<InterestComparison> compareInterest({
       .where(
         (i) =>
             i.memberId == statement.memberId &&
-            i.type.kind == ValuationKind.deposit,
+            i.type.kind == ValuationKind.deposit &&
+            // Insurers don't report annuity as interest.
+            i.type != AssetType.pension,
       )
       .toList();
   final aisInterest = statement.records.where((r) => r.isInterest).toList();

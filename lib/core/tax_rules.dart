@@ -24,8 +24,43 @@ class TaxRules {
   static const double equityLtcgRate = 0.125;
   static const double equityStcgRate = 0.20;
 
+  /// Crypto / virtual digital assets: flat rate, no loss set-off.
+  static const double vdaRate = 0.30;
+
   /// Equity counts as long-term after this many months.
   static const int equityLongTermMonths = 12;
+
+  /// New tax regime slabs (the default regime), unchanged by Budget 2026:
+  /// (upper limit of the slab, rate). Apply from tax year 2025-26.
+  static const List<(double, double)> newRegimeSlabs = [
+    (400000, 0),
+    (800000, 0.05),
+    (1200000, 0.10),
+    (1600000, 0.15),
+    (2000000, 0.20),
+    (2400000, 0.25),
+    (double.infinity, 0.30),
+  ];
+
+  /// First tax year the slabs above apply to.
+  static const int newRegimeSlabsFrom = 2025;
+
+  /// Standard deduction on salary / pension from an employer (new regime).
+  static const double standardDeduction = 75000;
+
+  /// No tax up to this taxable income in the new regime (rebate), with
+  /// marginal relief just above it.
+  static const double rebateIncomeLimit = 1200000;
+  static const double rebateMax = 60000;
+
+  /// Health and education cess on the tax.
+  static const double cessRate = 0.04;
+
+  /// Surcharge starts above this income (not included in the estimate).
+  static const double surchargeFrom = 5000000;
+
+  /// Advance tax is needed when the tax left after TDS is at least this.
+  static const double advanceTaxMin = 10000;
 
   /// Cumulative advance tax due by each date (day, month, share of the year's tax).
   static const List<(int, int, double)> advanceTaxInstalments = [

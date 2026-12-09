@@ -8,6 +8,15 @@ import '../models/investment.dart';
 import '../models/member.dart';
 import '../core/money.dart';
 import '../theme/app_theme.dart';
+import '../data/device_prefs.dart';
+import '../data/reminders.dart';
+import '../logic/emergency_pdf.dart';
+import '../logic/exports.dart';
+import '../models/app_settings.dart';
+import '../models/txn.dart';
+import 'safety.dart';
+import 'share_file.dart';
+import 'widgets/common.dart';
 
 /// Family profiles and app settings.
 class FamilyScreen extends ConsumerWidget {
@@ -21,6 +30,7 @@ class FamilyScreen extends ConsumerWidget {
     final today = ref.watch(todayProvider);
     final user = ref.watch(currentUserProvider);
     final mode = ref.watch(themeModeProvider);
+    final settings = ref.watch(settingsProvider).value ?? const AppSettings();
     final t = Theme.of(context).textTheme;
 
     return Scaffold(
@@ -108,6 +118,119 @@ class FamilyScreen extends ConsumerWidget {
           const SizedBox(height: 24),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text('SAFETY & PRIVACY', style: t.labelSmall),
+          ),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.notifications_outlined),
+                  title: const Text('Reminders'),
+                  subtitle: const Text(
+                    'Maturities, SIPs, EMIs, premiums and tax dates, at 9 am on the day',
+                  ),
+                  value: settings.remindersOn,
+                  onChanged: (v) async {
+                    if (v && !await Reminders.instance.requestPermission()) {
+                      if (context.mounted) {
+                        showSnack(
+                          context,
+                          'Allow notifications for InvestMetric in Settings.',
+                        );
+                      }
+                      return;
+                    }
+                    if (!v) await Reminders.instance.cancelAll();
+                    await ref
+                        .read(repositoryProvider)
+                        ?.saveSettings(settings.copyWith(remindersOn: v));
+                  },
+                ),
+                const Divider(),
+                SwitchListTile(
+                  secondary: const Icon(Icons.visibility_off_outlined),
+                  title: const Text('Privacy mode'),
+                  subtitle: const Text('Hide rupee amounts (percentages stay)'),
+                  value: ref.watch(privacyModeProvider),
+                  onChanged: (v) => setPrivacyMode(context, ref, v),
+                ),
+                const Divider(),
+                SwitchListTile(
+                  secondary: const Icon(Icons.fingerprint),
+                  title: const Text('App lock'),
+                  subtitle: const Text(
+                    'Fingerprint, face or screen lock to open',
+                  ),
+                  value: ref.watch(appLockProvider),
+                  onChanged: (v) => ref.read(appLockProvider.notifier).set(v),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text('FAMILY RECORDS', style: t.labelSmall),
+          ),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.verified_user_outlined),
+                  title: const Text('Nominee check'),
+                  subtitle: const Text(
+                    'Holdings without a nominee, or splits not adding to 100%',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const NomineeCheckScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.picture_as_pdf_outlined),
+                  title: const Text('Emergency asset map (PDF)'),
+                  subtitle: const Text(
+                    'Every account, policy and loan with nominees, for the family',
+                  ),
+                  onTap: () =>
+                      _emergencyPdf(context, members, investments, today),
+                ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.ios_share),
+                  title: const Text('Export all data (CSV)'),
+                  subtitle: const Text(
+                    'Holdings and transactions, for Excel or a CA',
+                  ),
+                  onTap: () {
+                    final txns =
+                        ref.read(transactionsProvider).value ?? const <Txn>[];
+                    final byMember = {for (final m in members) m.id: m};
+                    shareTextFiles(context, [
+                      (
+                        'investmetric-holdings.csv',
+                        'text/csv',
+                        holdingsCsv(investments, byMember, today),
+                      ),
+                      (
+                        'investmetric-transactions.csv',
+                        'text/csv',
+                        transactionsCsv(txns, {
+                          for (final i in investments) i.id: i,
+                        }, byMember),
+                      ),
+                    ]);
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
             child: Text('ACCOUNT', style: t.labelSmall),
           ),
           Card(
@@ -124,6 +247,18 @@ class FamilyScreen extends ConsumerWidget {
                   title: const Text('Sign out'),
                   onTap: () => ref.read(authServiceProvider).signOut(),
                 ),
+                const Divider(),
+                ListTile(
+                  leading: Icon(
+                    Icons.delete_forever_outlined,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: const Text('Delete all my data'),
+                  subtitle: const Text(
+                    'Every profile, holding, import and setting',
+                  ),
+                  onTap: () => _deleteAll(context, ref),
+                ),
               ],
             ),
           ),
@@ -131,6 +266,103 @@ class FamilyScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _emergencyPdf(
+  BuildContext context,
+  List<Member> members,
+  List<Investment> investments,
+  DateTime today,
+) async {
+  final pw = TextEditingController();
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Emergency asset map'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'A PDF listing every account, policy and loan, where it is held and '
+            'who the nominees are. Add a password your family knows.',
+          ),
+          TextField(
+            controller: pw,
+            decoration: const InputDecoration(
+              labelText: 'PDF password (optional)',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Create'),
+        ),
+      ],
+    ),
+  );
+  if (go != true || !context.mounted) return;
+  final bytes = buildEmergencyPdf(
+    members: members,
+    investments: investments,
+    today: today,
+    password: pw.text.trim(),
+  );
+  await shareFile(
+    context,
+    name: 'family-asset-map.pdf',
+    mimeType: 'application/pdf',
+    bytes: bytes,
+  );
+}
+
+Future<void> _deleteAll(BuildContext context, WidgetRef ref) async {
+  final confirm = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Delete all your data?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Every family profile, holding, transaction, import, goal and setting is '
+            'erased from your account and this phone. This can\'t be undone. '
+            'Export your data first if you may want it.',
+          ),
+          TextField(
+            controller: confirm,
+            decoration: const InputDecoration(
+              labelText: 'Type DELETE to confirm',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(ctx).colorScheme.error,
+          ),
+          onPressed: () => Navigator.pop(ctx, confirm.text.trim() == 'DELETE'),
+          child: const Text('Delete everything'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await Reminders.instance.cancelAll();
+  await ref.read(repositoryProvider)?.deleteAllData();
+  if (context.mounted) showSnack(context, 'All your data has been deleted');
+  await ref.read(authServiceProvider).signOut();
 }
 
 class MemberFormScreen extends ConsumerStatefulWidget {

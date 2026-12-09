@@ -7,6 +7,12 @@ import '../data/providers.dart';
 import '../logic/interest_report.dart';
 import '../logic/upcoming_events.dart';
 import '../logic/valuation.dart';
+import '../logic/xirr.dart';
+import '../models/txn.dart';
+import 'insights_screen.dart';
+import 'reconcile_screen.dart';
+import 'safety.dart';
+import '../data/device_prefs.dart';
 import '../models/investment.dart';
 import '../theme/app_theme.dart';
 import 'calendar_screen.dart';
@@ -27,7 +33,23 @@ class HomeScreen extends ConsumerWidget {
     final items = ref.watch(visibleInvestmentsProvider);
     final members = ref.watch(membersProvider).value ?? const [];
     final active = items.where((i) => !i.isClosed).toList();
+    final assets = active.where((i) => i.type.isAsset).toList();
     final total = totalValuation(active, today);
+    final loans = liabilitiesTotal(active, today);
+    final txns = ref.watch(transactionsProvider).value ?? const <Txn>[];
+    final xirrAll = portfolioXirr(assets, txns, today);
+    // Balances typed in by hand that haven't been updated for 6 months.
+    final stale = active
+        .where(
+          (i) =>
+              i.type.kind == ValuationKind.balance &&
+              i.type.isAsset &&
+              i.type != AssetType.gratuity &&
+              i.type != AssetType.tradingAccount &&
+              i.priceDate != null &&
+              today.difference(i.priceDate!).inDays > 180,
+        )
+        .toList();
     final slices = byAssetType(active, today);
     final events = upcomingEvents(
       items,
@@ -61,7 +83,28 @@ class HomeScreen extends ConsumerWidget {
                 children: [
                   Text(formatDate(today), style: t.bodySmall),
                   const SizedBox(height: 2),
-                  Text('Portfolio', style: t.headlineMedium),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('Portfolio', style: t.headlineMedium),
+                      ),
+                      IconButton(
+                        tooltip: ref.watch(privacyModeProvider)
+                            ? 'Show amounts'
+                            : 'Hide amounts',
+                        onPressed: () => setPrivacyMode(
+                          context,
+                          ref,
+                          !ref.read(privacyModeProvider),
+                        ),
+                        icon: Icon(
+                          ref.watch(privacyModeProvider)
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -88,13 +131,68 @@ class HomeScreen extends ConsumerWidget {
             else ...[
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _HeroCard(total: total, count: active.length),
+                child: _HeroCard(
+                  total: total,
+                  count: assets.length,
+                  loans: loans,
+                  xirr: xirrAll,
+                ),
               ),
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: ReturnsCard(items: active),
+                child: ReturnsCard(items: assets),
               ),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Card(
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.insights_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: const Text('Insights & planning'),
+                    subtitle: const Text(
+                      'Goals, allocation, net worth trend, what-if and retirement',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const InsightsScreen()),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: ChecksCard(),
+              ),
+              if (stale.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: SectionCard(
+                    title: 'Needs updating',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final i in stale.take(5))
+                          Text(
+                            '• ${i.name}: last updated ${formatDate(i.priceDate!)}',
+                            style: t.bodyMedium,
+                          ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Balances you type in (EPF, PPF, NPS, property…) drift over time. '
+                          'Open each one and edit the balance.',
+                          style: t.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -164,10 +262,17 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _HeroCard extends StatelessWidget {
-  const _HeroCard({required this.total, required this.count});
+  const _HeroCard({
+    required this.total,
+    required this.count,
+    this.loans = 0,
+    this.xirr,
+  });
 
   final Valuation total;
   final int count;
+  final double loans;
+  final double? xirr;
 
   @override
   Widget build(BuildContext context) {
@@ -197,6 +302,18 @@ class _HeroCard extends StatelessWidget {
               style: t.displaySmall?.copyWith(color: c.heroText),
             ),
           ),
+          if (loans > 0 || xirr != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              [
+                if (loans > 0)
+                  'Loans ${formatInrCompact(loans)} · net worth ${formatInrCompact(total.current - loans)}',
+                if (xirr != null)
+                  'XIRR ${formatPct(xirr! * 100, showSign: true)}',
+              ].join(' · '),
+              style: t.bodySmall?.copyWith(color: c.heroMuted),
+            ),
+          ],
           const SizedBox(height: 18),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,

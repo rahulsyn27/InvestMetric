@@ -1,6 +1,8 @@
 import 'dart:ui' show Color;
 
 import '../core/dates.dart';
+import '../core/money.dart';
+import 'ledger_entry.dart';
 
 /// How an investment's value is worked out.
 enum ValuationKind {
@@ -17,6 +19,22 @@ enum ValuationKind {
 enum AssetType {
   mutualFund('Mutual fund', 'MF', Color(0xFF6E9BFF), ValuationKind.market),
   stock('Stock', 'EQ', Color(0xFF3CC8B4), ValuationKind.market),
+  foreignStock(
+    'US / foreign stock',
+    'US',
+    Color(0xFF4FA3E0),
+    ValuationKind.market,
+  ),
+  esop('ESOP / RSU', 'ES', Color(0xFF7FC8A9), ValuationKind.market),
+  sif('SIF', 'SIF', Color(0xFF8C9EFF), ValuationKind.market),
+  reit('REIT / InvIT', 'RT', Color(0xFFB0A060), ValuationKind.market),
+  crypto('Crypto', 'CR', Color(0xFFF0B45A), ValuationKind.market),
+  tradingAccount(
+    'Trading account',
+    'TA',
+    Color(0xFF5FB0D8),
+    ValuationKind.balance,
+  ),
   fixedDeposit('Fixed deposit', 'FD', Color(0xFFF2A65A), ValuationKind.deposit),
   recurringDeposit(
     'Recurring deposit',
@@ -34,9 +52,18 @@ enum AssetType {
   ppf('PPF', 'PPF', Color(0xFF9F86F5), ValuationKind.balance),
   epf('EPF', 'EPF', Color(0xFF8A7BD8), ValuationKind.balance),
   nps('NPS', 'NPS', Color(0xFFE77FB3), ValuationKind.balance),
+  pension('Pension / annuity', 'PN', Color(0xFFC79BE0), ValuationKind.deposit),
+  gratuity('Gratuity', 'GR', Color(0xFFA48FD0), ValuationKind.balance),
   gold('Gold / SGB', 'AU', Color(0xFFE0C068), ValuationKind.market),
   realEstate('Property', 'RE', Color(0xFF8FB8A8), ValuationKind.balance),
   insurance('Insurance', 'IN', Color(0xFF9AB0C9), ValuationKind.balance),
+  protection(
+    'Term / health cover',
+    'TH',
+    Color(0xFF7D93AE),
+    ValuationKind.balance,
+  ),
+  loan('Loan', 'LN', Color(0xFFE07A7A), ValuationKind.balance),
   other('Other', 'OT', Color(0xFFA0A8B8), ValuationKind.balance);
 
   const AssetType(this.label, this.code, this.color, this.kind);
@@ -52,6 +79,26 @@ enum AssetType {
   /// Banks / post office usually deduct TDS on this interest.
   bool get tdsByDefault =>
       this == fixedDeposit || this == recurringDeposit || this == postOffice;
+
+  /// Can sit in a trading / demat account (Motilal Oswal, Zerodha…).
+  bool get canBeInTradingAccount =>
+      this == stock ||
+      this == mutualFund ||
+      this == gold ||
+      this == reit ||
+      this == sif;
+
+  /// Money owed (home, car, personal loans): subtracted from net worth.
+  bool get isLiability => this == loan;
+
+  /// Cover, not savings (term life, health): not part of net worth.
+  bool get isProtection => this == protection;
+
+  /// Counts towards what the family owns.
+  bool get isAsset => !isLiability && !isProtection;
+
+  /// Funds picked from the AMFI list (NAV refresh).
+  bool get usesAmfi => this == mutualFund || this == sif;
 
   static AssetType fromName(String? name) => AssetType.values.firstWhere(
     (t) => t.name == name,
@@ -91,6 +138,30 @@ enum Payout {
   /// Months between payouts (0 = cumulative).
   final int months;
 
+  /// Payouts in a year (0 = cumulative).
+  int get perYear => months == 0 ? 0 : 12 ~/ months;
+
+  /// "Monthly", "Quarterly"… (for pensions).
+  String get frequency => switch (this) {
+    cumulative => 'At the end',
+    monthly => 'Monthly',
+    quarterly => 'Quarterly',
+    halfYearly => 'Half-yearly',
+    yearly => 'Yearly',
+  };
+
+  /// "month", "quarter"… for "₹6,250 a month".
+  String get periodWord => switch (this) {
+    cumulative => 'term',
+    monthly => 'month',
+    quarterly => 'quarter',
+    halfYearly => 'half-year',
+    yearly => 'year',
+  };
+
+  /// The payout choices a pension can have.
+  static const pensionChoices = [monthly, quarterly, halfYearly, yearly];
+
   static Payout fromName(String? name) => Payout.values.firstWhere(
     (p) => p.name == name,
     orElse: () => Payout.cumulative,
@@ -128,9 +199,32 @@ class Investment {
     this.schemeCode,
     this.sipAmount,
     this.sipDay,
+    this.accountId,
     // balance
     this.investedAmount,
     this.currentValue,
+    // trading account
+    this.dematId = '',
+    // imports
+    this.isin,
+    this.importId,
+    // more asset types
+    this.currency = 'INR',
+    this.fxRate,
+    this.pledgedUnits,
+    this.lockedUnits,
+    this.sumAssured,
+    this.fmv2018,
+    this.nominees = const [],
+    // passbook / property / sources
+    this.entries = const [],
+    this.rateHistory = const [],
+    this.location = '',
+    this.propertyKind = '',
+    this.area,
+    this.purchaseRate,
+    this.currentRate,
+    this.priceSource = '',
   });
 
   final String id;
@@ -184,9 +278,82 @@ class Investment {
   /// Day of month the SIP is debited (1–28).
   final int? sipDay;
 
+  /// The trading account (another investment of type
+  /// [AssetType.tradingAccount]) this holding sits in, if any.
+  final String? accountId;
+
   // ---- balance fields ----
   final double? investedAmount;
   final double? currentValue;
+
+  // ---- trading account fields ----
+  /// Demat BO ID / DP ID (store only the last digits). The client code goes
+  /// in [reference].
+  final String dematId;
+
+  /// ISIN (INE…, INF…), when known. Used to match imports to holdings.
+  final String? isin;
+
+  /// The import that created this holding, if any.
+  final String? importId;
+
+  /// Currency of [currentPrice] for foreign stocks ("USD"); [avgCost] is
+  /// always what was paid per unit in rupees.
+  final String currency;
+
+  /// Rupees per unit of [currency], for valuing foreign holdings.
+  final double? fxRate;
+
+  /// Units pledged for margin or a loan against securities.
+  final double? pledgedUnits;
+
+  /// Units not yet usable: unvested ESOPs, lock-in.
+  final double? lockedUnits;
+
+  /// Term / health cover amount.
+  final double? sumAssured;
+
+  /// Price on 31 Jan 2018, for grandfathering equity bought before
+  /// 1 Feb 2018.
+  final double? fmv2018;
+  final List<Nominee> nominees;
+
+  bool get isForeign => currency != 'INR';
+
+  /// Dated passbook entries (PPF, EPF, insurance premiums, cash and money
+  /// lent). When present, balances are worked out from these.
+  final List<LedgerEntry> entries;
+
+  /// Interest rates by date (newest wins); [ratePct] is used before the
+  /// first one or when there are none.
+  final List<RatePeriod> rateHistory;
+
+  /// Property: town / locality.
+  final String location;
+
+  /// Property: "Flat", "House", "Plot", "Commercial", "Agricultural land".
+  final String propertyKind;
+
+  /// Property: area in sq ft.
+  final double? area;
+
+  /// Plot: rate per sq ft when bought, and today.
+  final double? purchaseRate;
+  final double? currentRate;
+
+  /// Where [currentPrice] came from: "AMFI", "CoinGecko", "CAS", "Typed"…
+  final String priceSource;
+
+  bool get isPlot =>
+      propertyKind == 'Plot' || propertyKind == 'Agricultural land';
+
+  /// A market holding whose purchase cost isn't known (e.g. it came from a
+  /// demat CAS, which has balances but no buy prices). It counts in net
+  /// worth, but gains and returns leave it out until the cost is filled in.
+  bool get costUnknown =>
+      type.kind == ValuationKind.market &&
+      (units ?? 0) > 0 &&
+      (avgCost == null || avgCost! <= 0);
 
   bool get isRecurring => type == AssetType.recurringDeposit;
 
@@ -215,8 +382,8 @@ class Investment {
     'notes': notes,
     'startDate': toIsoDateOrNull(startDate),
     'isClosed': isClosed,
-    'principal': principal,
-    'monthlyInstalment': monthlyInstalment,
+    'principal': roundMoneyOrNull(principal),
+    'monthlyInstalment': roundMoneyOrNull(monthlyInstalment),
     'ratePct': ratePct,
     'maturityDate': toIsoDateOrNull(maturityDate),
     'compounding': compounding.name,
@@ -228,10 +395,29 @@ class Investment {
     'currentPrice': currentPrice,
     'priceDate': toIsoDateOrNull(priceDate),
     'schemeCode': schemeCode,
-    'sipAmount': sipAmount,
+    'sipAmount': roundMoneyOrNull(sipAmount),
     'sipDay': sipDay,
-    'investedAmount': investedAmount,
-    'currentValue': currentValue,
+    'accountId': accountId,
+    'investedAmount': roundMoneyOrNull(investedAmount),
+    'currentValue': roundMoneyOrNull(currentValue),
+    'dematId': dematId,
+    'isin': isin,
+    'importId': importId,
+    'currency': currency,
+    'fxRate': fxRate,
+    'pledgedUnits': pledgedUnits,
+    'lockedUnits': lockedUnits,
+    'sumAssured': roundMoneyOrNull(sumAssured),
+    'fmv2018': fmv2018,
+    'nominees': [for (final n in nominees) n.toMap()],
+    'entries': [for (final e in entries) e.toMap()],
+    'rateHistory': [for (final r in rateHistory) r.toMap()],
+    'location': location,
+    'propertyKind': propertyKind,
+    'area': area,
+    'purchaseRate': purchaseRate,
+    'currentRate': currentRate,
+    'priceSource': priceSource,
   };
 
   factory Investment.fromMap(String id, Map<String, Object?> m) => Investment(
@@ -259,11 +445,62 @@ class Investment {
     schemeCode: m['schemeCode'] as String?,
     sipAmount: _d(m['sipAmount']),
     sipDay: (m['sipDay'] as num?)?.toInt(),
+    accountId: m['accountId'] as String?,
     investedAmount: _d(m['investedAmount']),
     currentValue: _d(m['currentValue']),
+    dematId: (m['dematId'] as String?) ?? '',
+    isin: m['isin'] as String?,
+    importId: m['importId'] as String?,
+    currency: (m['currency'] as String?) ?? 'INR',
+    fxRate: _d(m['fxRate']),
+    pledgedUnits: _d(m['pledgedUnits']),
+    lockedUnits: _d(m['lockedUnits']),
+    sumAssured: _d(m['sumAssured']),
+    fmv2018: _d(m['fmv2018']),
+    nominees: [
+      for (final n in (m['nominees'] as List?) ?? const [])
+        Nominee.fromMap(Map<String, Object?>.from(n as Map)),
+    ],
+    entries: [
+      for (final e in (m['entries'] as List?) ?? const [])
+        LedgerEntry.fromMap(Map<String, Object?>.from(e as Map)),
+    ],
+    rateHistory: [
+      for (final r in (m['rateHistory'] as List?) ?? const [])
+        RatePeriod.fromMap(Map<String, Object?>.from(r as Map)),
+    ],
+    location: (m['location'] as String?) ?? '',
+    propertyKind: (m['propertyKind'] as String?) ?? '',
+    area: _d(m['area']),
+    purchaseRate: _d(m['purchaseRate']),
+    currentRate: _d(m['currentRate']),
+    priceSource: (m['priceSource'] as String?) ?? '',
   );
 }
 
 String? toIsoDateOrNull(DateTime? d) => d == null ? null : toIsoDate(d);
 
 double? _d(Object? v) => v is num ? v.toDouble() : null;
+
+/// Someone who receives a holding if the owner dies.
+class Nominee {
+  const Nominee({required this.name, this.relation = '', this.sharePct = 100});
+
+  final String name;
+  final String relation;
+
+  /// Share of the holding, in %.
+  final double sharePct;
+
+  Map<String, Object?> toMap() => {
+    'name': name,
+    'relation': relation,
+    'sharePct': sharePct,
+  };
+
+  factory Nominee.fromMap(Map<String, Object?> m) => Nominee(
+    name: (m['name'] as String?) ?? '',
+    relation: (m['relation'] as String?) ?? '',
+    sharePct: _d(m['sharePct']) ?? 100,
+  );
+}

@@ -10,7 +10,12 @@ import '../core/dates.dart';
 import '../logic/amfi.dart';
 import '../logic/nav_history.dart';
 import '../logic/returns.dart';
+import '../logic/market_data.dart';
 import '../models/ais.dart';
+import '../models/app_settings.dart';
+import '../models/goal.dart';
+import '../models/import_record.dart';
+import '../models/txn.dart';
 import '../models/investment.dart';
 import '../models/member.dart';
 import '../models/snapshot.dart';
@@ -49,6 +54,33 @@ final investmentsProvider = StreamProvider<List<Investment>>((ref) {
   final repo = ref.watch(repositoryProvider);
   if (repo == null) return const Stream.empty();
   return repo.watchInvestments();
+});
+
+final importsProvider = StreamProvider<List<ImportRecord>>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null) return Stream.value(const []);
+  return repo.watchImports();
+});
+
+final goalsProvider = StreamProvider<List<Goal>>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null) return Stream.value(const []);
+  return repo.watchGoals();
+});
+
+/// Free FX and crypto prices. Tests replace it.
+final marketDataProvider = Provider<MarketData>((ref) => MarketData());
+
+final settingsProvider = StreamProvider<AppSettings>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null) return Stream.value(const AppSettings());
+  return repo.watchSettings();
+});
+
+final transactionsProvider = StreamProvider<List<Txn>>((ref) {
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null) return Stream.value(const []);
+  return repo.watchTransactions();
 });
 
 final aisStatementsProvider = StreamProvider<List<AisStatement>>((ref) {

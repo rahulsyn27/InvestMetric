@@ -1,5 +1,18 @@
 import '../core/dates.dart';
 
+/// Which tax statement the numbers came from.
+enum StatementKind {
+  /// Annual Information Statement (AIS) from the e-filing portal.
+  ais,
+
+  /// Form 26AS, the tax credit statement from TRACES (called Form 168 from
+  /// tax year 2026-27 under the Income-tax Rules, 2026).
+  form26as;
+
+  static StatementKind fromName(String? name) => StatementKind.values
+      .firstWhere((k) => k.name == name, orElse: () => StatementKind.ais);
+}
+
 /// One TDS/TCS credit line in AIS (e.g. a salary month or an interest credit).
 class AisEntry {
   const AisEntry({
@@ -53,6 +66,8 @@ class AisRecord {
     this.count = 0,
     this.amount = 0,
     this.entries = const [],
+    this.tdsTotal = 0,
+    this.depositedTotal = 0,
   });
 
   /// "B1" (TDS/TCS), "B2" (SFT), "B7"…
@@ -69,13 +84,21 @@ class AisRecord {
   final double amount;
   final List<AisEntry> entries;
 
+  /// Tax deducted / deposited from a summary line, used when the individual
+  /// credit lines couldn't be read (Form 26AS deductor totals).
+  final double tdsTotal;
+  final double depositedTotal;
+
   bool get isTds => code.toUpperCase().startsWith('TDS');
   bool get isTcs => code.toUpperCase().startsWith('TCS');
   bool get isInterest => description.toLowerCase().contains('interest');
   bool get isSalary => description.toLowerCase().contains('salary');
 
-  double get tdsDeducted => entries.fold(0, (s, e) => s + e.tdsDeducted);
-  double get tdsDeposited => entries.fold(0, (s, e) => s + e.tdsDeposited);
+  double get tdsDeducted =>
+      entries.isEmpty ? tdsTotal : entries.fold(0, (s, e) => s + e.tdsDeducted);
+  double get tdsDeposited => entries.isEmpty
+      ? depositedTotal
+      : entries.fold(0, (s, e) => s + e.tdsDeposited);
 
   /// Total amount; falls back to the sum of entries.
   double get total =>
@@ -99,6 +122,8 @@ class AisRecord {
     count: count,
     amount: amount,
     entries: entries ?? this.entries,
+    tdsTotal: tdsTotal,
+    depositedTotal: depositedTotal,
   );
 
   Map<String, Object?> toMap() => {
@@ -110,6 +135,8 @@ class AisRecord {
     'count': count,
     'amount': amount,
     'entries': [for (final e in entries) e.toMap()],
+    'tdsTotal': tdsTotal,
+    'depositedTotal': depositedTotal,
   };
 
   factory AisRecord.fromMap(Map<String, Object?> m) => AisRecord(
@@ -124,6 +151,8 @@ class AisRecord {
       for (final e in (m['entries'] as List?) ?? const [])
         AisEntry.fromMap(Map<String, Object?>.from(e as Map)),
     ],
+    tdsTotal: _d(m['tdsTotal']),
+    depositedTotal: _d(m['depositedTotal']),
   );
 }
 
@@ -191,7 +220,7 @@ class AisRefund {
   );
 }
 
-/// Everything read from one member's AIS for one tax year.
+/// Everything read from one member's AIS (or Form 26AS) for one tax year.
 class AisStatement {
   const AisStatement({
     required this.memberId,
@@ -200,6 +229,7 @@ class AisStatement {
     this.payments = const [],
     this.refunds = const [],
     this.importedAt,
+    this.kind = StatementKind.ais,
   });
 
   final String memberId;
@@ -208,9 +238,21 @@ class AisStatement {
   final List<AisTaxPayment> payments;
   final List<AisRefund> refunds;
   final DateTime? importedAt;
+  final StatementKind kind;
 
-  /// Firestore document id: one statement per member per year.
-  String get docId => '${memberId}_${year.startYear}';
+  bool get is26as => kind == StatementKind.form26as;
+
+  /// "AIS", "Form 26AS", or "Form 168" (26AS's name from 2026-27).
+  String get label => switch (kind) {
+    StatementKind.ais => 'AIS',
+    StatementKind.form26as => year.startYear >= 2026 ? 'Form 168' : 'Form 26AS',
+  };
+
+  /// Firestore document id: one statement of each kind per member per year.
+  String get docId => switch (kind) {
+    StatementKind.ais => '${memberId}_${year.startYear}',
+    StatementKind.form26as => '${memberId}_${year.startYear}_26as',
+  };
 
   Iterable<AisRecord> get tdsRecords =>
       records.where((r) => r.isTds || r.isTcs);
@@ -225,6 +267,7 @@ class AisStatement {
         payments: payments,
         refunds: refunds,
         importedAt: importedAt ?? this.importedAt,
+        kind: kind,
       );
 
   Map<String, Object?> toMap() => {
@@ -234,6 +277,7 @@ class AisStatement {
     'payments': [for (final p in payments) p.toMap()],
     'refunds': [for (final r in refunds) r.toMap()],
     'importedAt': importedAt?.toIso8601String(),
+    'kind': kind.name,
   };
 
   factory AisStatement.fromMap(Map<String, Object?> m) => AisStatement(
@@ -254,6 +298,7 @@ class AisStatement {
     importedAt: m['importedAt'] is String
         ? DateTime.tryParse(m['importedAt'] as String)
         : null,
+    kind: StatementKind.fromName(m['kind'] as String?),
   );
 }
 

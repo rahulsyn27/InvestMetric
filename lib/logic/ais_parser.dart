@@ -101,6 +101,7 @@ class AisParseResult {
     required this.payments,
     required this.refunds,
     required this.lines,
+    this.kind = StatementKind.ais,
   });
 
   /// Null if the tax year couldn't be found.
@@ -111,10 +112,22 @@ class AisParseResult {
 
   /// The text lines read from the PDF (for troubleshooting).
   final List<String> lines;
+  final StatementKind kind;
 
-  bool get looksLikeAis =>
+  /// The file looks like the statement it was read as.
+  bool get looksLikeAis => switch (kind) {
+    StatementKind.ais =>
       lines.any((l) => l.contains('Annual Information Statement')) ||
-      records.isNotEmpty;
+          records.isNotEmpty,
+    StatementKind.form26as =>
+      records.isNotEmpty ||
+          lines.any(
+            (l) =>
+                l.contains('26AS') ||
+                l.contains('Form 168') ||
+                l.contains('Annual Tax Statement'),
+          ),
+  };
 
   AisStatement toStatement(String memberId, {TaxYear? fallbackYear}) =>
       AisStatement(
@@ -124,6 +137,7 @@ class AisParseResult {
         payments: payments,
         refunds: refunds,
         importedAt: DateTime.now(),
+        kind: kind,
       );
 }
 

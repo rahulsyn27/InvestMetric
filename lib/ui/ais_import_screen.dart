@@ -10,18 +10,27 @@ import '../core/money.dart';
 import '../data/providers.dart';
 import '../logic/ais_parser.dart';
 import '../logic/ais_pdf.dart';
+import '../logic/form26as_parser.dart';
 import '../models/ais.dart';
 import '../models/member.dart';
 import '../theme/app_theme.dart';
 import 'widgets/common.dart';
 
-/// Import a member's AIS PDF: pick the file, unlock it, check what was read,
-/// save. The PDF and its password never leave the phone; only the extracted
-/// numbers are saved.
+/// Import a member's AIS PDF or Form 26AS: pick the file, unlock it, check
+/// what was read, save. The file and its password never leave the phone; only
+/// the extracted numbers are saved.
 class AisImportScreen extends ConsumerStatefulWidget {
-  const AisImportScreen({super.key, this.memberId, this.pickFile});
+  const AisImportScreen({
+    super.key,
+    this.memberId,
+    this.pickFile,
+    this.kind = StatementKind.ais,
+  });
 
   final String? memberId;
+
+  /// AIS or Form 26AS.
+  final StatementKind kind;
 
   /// Tests replace the system file picker.
   final Future<(String, Uint8List)?> Function()? pickFile;
@@ -55,6 +64,14 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
   Member? _member(List<Member> members) =>
       members.where((m) => m.id == _memberId).firstOrNull;
 
+  bool get _is26as => widget.kind == StatementKind.form26as;
+
+  /// "AIS" / "Form 26AS".
+  String get _name => _is26as ? 'Form 26AS' : 'AIS';
+
+  String? _passwordFor(Member m) =>
+      _is26as ? form26asPasswordFor(m) : aisPasswordFor(m);
+
   String? _prefilledFor;
 
   /// Fills the password from the member's PAN + date of birth, once per member.
@@ -63,7 +80,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
     final m = _member(members);
     if (m == null) return;
     _prefilledFor = _memberId;
-    final p = aisPasswordFor(m);
+    final p = _passwordFor(m);
     if (p != null) _password.text = p;
   }
 
@@ -83,7 +100,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
   Future<(String, Uint8List)?> _systemPick() async {
     final f = await FilePicker.pickFile(
       type: FileType.custom,
-      allowedExtensions: const ['pdf'],
+      allowedExtensions: _is26as ? const ['pdf', 'txt'] : const ['pdf'],
     );
     if (f == null) return null;
     return (f.name, await f.readAsBytes());
@@ -100,13 +117,19 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
     // Let the spinner paint before the (synchronous) PDF work.
     await Future<void>.delayed(const Duration(milliseconds: 50));
     try {
-      final r = readAisPdf(bytes, password: _password.text.trim());
+      final r = _is26as
+          ? readForm26as(
+              bytes,
+              password: _password.text.trim(),
+              fileName: _fileName ?? '',
+            )
+          : readAisPdf(bytes, password: _password.text.trim());
       setState(() => _result = r);
       if (!r.looksLikeAis) {
-        setState(() => _error = 'This doesn\'t look like an AIS PDF.');
+        setState(() => _error = 'This doesn\'t look like the $_name.');
       }
     } on AisPdfException catch (e) {
-      setState(() => _error = e.message);
+      setState(() => _error = _is26as ? form26asErrorMessage(e) : e.message);
     } catch (e) {
       setState(() => _error = 'Couldn\'t read the PDF: $e');
     } finally {
@@ -121,7 +144,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
     final statement = r.toStatement(memberId);
     await ref.read(repositoryProvider)?.saveAisStatement(statement);
     if (!mounted) return;
-    showSnack(context, 'AIS for ${statement.year.label} saved');
+    showSnack(context, '${statement.label} for ${statement.year.label} saved');
     Navigator.of(context).pop(statement);
   }
 
@@ -136,13 +159,18 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
     final result = _result;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Import AIS')),
+      appBar: AppBar(title: Text('Import $_name')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           Text(
-            'On the income tax portal, open AIS → Annual Information Statement '
-            '→ Download → PDF. Then pick that file here.',
+            _is26as
+                ? 'On the income tax portal, open e-File → Income Tax Returns → '
+                      'View Form 26AS and continue to TRACES. Choose the year, '
+                      'view it as PDF (or Text) and download. From tax year '
+                      '2026-27 it is called Form 168. Then pick that file here.'
+                : 'On the income tax portal, open AIS → Annual Information Statement '
+                      '→ Download → PDF. Then pick that file here.',
             style: t.bodyMedium?.copyWith(color: c.muted),
           ),
           const SizedBox(height: 16),
@@ -151,7 +179,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
             initialValue: members.any((m) => m.id == _memberId)
                 ? _memberId
                 : null,
-            decoration: const InputDecoration(labelText: 'Whose AIS'),
+            decoration: InputDecoration(labelText: 'Whose $_name'),
             items: [
               for (final m in members)
                 DropdownMenuItem(value: m.id, child: Text(m.name)),
@@ -167,7 +195,10 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
           OutlinedButton.icon(
             onPressed: _busy ? null : _pick,
             icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: Text(_fileName ?? 'Choose AIS PDF'),
+            label: Text(
+              _fileName ??
+                  (_is26as ? 'Choose Form 26AS file' : 'Choose AIS PDF'),
+            ),
           ),
           const SizedBox(height: 14),
           Builder(
@@ -179,7 +210,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
               }
               final hasAuto =
                   _member(members) != null &&
-                  aisPasswordFor(_member(members)!) != null;
+                  _passwordFor(_member(members)!) != null;
               return TextField(
                 controller: _password,
                 obscureText: _obscure,
@@ -187,7 +218,12 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
                 enableSuggestions: false,
                 decoration: InputDecoration(
                   labelText: 'PDF password',
-                  helperText: hasAuto
+                  helperMaxLines: 2,
+                  helperText: _is26as
+                      ? (hasAuto
+                            ? 'Filled in from their date of birth (used only if the file has a password)'
+                            : 'Date of birth as DDMMYYYY, if the file has a password')
+                      : hasAuto
                       ? 'Filled in from their PAN and date of birth'
                       : 'PAN in small letters + date of birth DDMMYYYY',
                   suffixIcon: IconButton(
@@ -212,7 +248,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Read AIS'),
+                : Text('Read $_name'),
           ),
           if (_error != null) ...[
             const SizedBox(height: 14),
@@ -230,7 +266,9 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
             FilledButton.icon(
               onPressed: _save,
               icon: const Icon(Icons.check),
-              label: Text('Save AIS for ${result.year?.label ?? 'this year'}'),
+              label: Text(
+                'Save $_name for ${result.year?.label ?? 'this year'}',
+              ),
             ),
           ],
           if (result != null &&
@@ -242,7 +280,7 @@ class _AisImportScreenState extends ConsumerState<AisImportScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'If your AIS has entries but none were read, copy the text the '
+                    'If your $_name has entries but none were read, copy the text the '
                     'app found and share it (hide PAN and names) so the reader can be fixed.',
                     style: t.bodySmall,
                   ),
@@ -285,7 +323,7 @@ class _Preview extends StatelessWidget {
     final tds = s.tdsRecords.toList();
     final others = result.records.where((r) => !r.isTds && !r.isTcs).toList();
     return SectionCard(
-      title: 'Found in AIS · ${result.year?.label ?? 'year not found'}',
+      title: 'Found in ${s.label} · ${result.year?.label ?? 'year not found'}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

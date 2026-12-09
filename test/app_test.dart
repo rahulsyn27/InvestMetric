@@ -143,7 +143,7 @@ void main() {
   });
 
   testWidgets('filtering by member and adding an FD', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(400, 900));
+    await tester.binding.setSurfaceSize(const Size(400, 2400));
     final repo = sampleRepo();
     await tester.pumpWidget(testApp(repo));
     await tester.pumpAndSettle();
@@ -179,8 +179,18 @@ void main() {
           .descendant(of: find.byType(Form), matching: find.byType(Scrollable))
           .first,
     );
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
+    // The error is on a date field near the top: scroll back to it.
+    await tester.scrollUntilVisible(
+      find.text('Required').first,
+      -300,
+      scrollable: find
+          .descendant(of: find.byType(Form), matching: find.byType(Scrollable))
+          .first,
+    );
     expect(find.text('Required'), findsWidgets);
     expect(repo.investments, hasLength(3));
     await tester.pageBack();
@@ -196,11 +206,11 @@ void main() {
       'PPF – Post Office',
     );
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Total put in'),
-      '200000',
+      find.widgetWithText(TextFormField, 'Interest rate'),
+      '7.1',
     );
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Balance today'),
+      find.widgetWithText(TextFormField, 'Balance today (optional)'),
       '260000',
     );
     await tester.scrollUntilVisible(
@@ -210,6 +220,8 @@ void main() {
           .descendant(of: find.byType(Form), matching: find.byType(Scrollable))
           .first,
     );
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
     expect(repo.investments, hasLength(4));
@@ -217,7 +229,10 @@ void main() {
       (i) => i.name == 'PPF – Post Office',
     );
     expect(added.memberId, 'mom');
-    expect(added.currentValue, 260000);
+    // Today's balance starts the passbook; the value comes from it.
+    expect(added.entries.single.amount, 260000);
+    expect(added.entries.single.note, 'Opening balance');
+    expect(added.compounding, Compounding.yearly);
     expect(find.text('Portfolio'), findsOneWidget);
   });
 
@@ -282,11 +297,28 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tax').last);
     await tester.pumpAndSettle();
-    expect(find.text('Check against AIS'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Check against AIS / Form 26AS'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Check against AIS / Form 26AS'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Tax year 2026-27'),
+      -300,
+      scrollable: find.byType(Scrollable).last,
+    );
 
     await repo.saveAisStatement(readAisForTest().toStatement('mom'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('AIS · ASHA KUMAR'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('AIS · ASHA KUMAR'), findsOneWidget);
+    // AIS feeds the tax estimate too.
+    expect(find.textContaining('Tax estimate'), findsWidgets);
     await tester.scrollUntilVisible(
       find.text('Interest: app vs AIS'),
       300,

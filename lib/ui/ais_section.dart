@@ -58,7 +58,7 @@ class AisSection extends ConsumerWidget {
             children: [
               Expanded(
                 child: Text(
-                  'AIS · ${(member?.name ?? 'Unknown').toUpperCase()}',
+                  '${s.label.toUpperCase()} · ${(member?.name ?? 'Unknown').toUpperCase()}',
                   style: t.labelSmall,
                 ),
               ),
@@ -68,7 +68,7 @@ class AisSection extends ConsumerWidget {
                   style: t.bodySmall,
                 ),
               PopupMenuButton<String>(
-                tooltip: 'AIS options',
+                tooltip: '${s.label} options',
                 onSelected: (v) async {
                   if (v == 'remove') {
                     await ref
@@ -76,10 +76,10 @@ class AisSection extends ConsumerWidget {
                         ?.deleteAisStatement(s.docId);
                   }
                 },
-                itemBuilder: (_) => const [
+                itemBuilder: (_) => [
                   PopupMenuItem(
                     value: 'remove',
-                    child: Text('Remove this AIS'),
+                    child: Text('Remove this ${s.label}'),
                   ),
                 ],
               ),
@@ -88,7 +88,7 @@ class AisSection extends ConsumerWidget {
         ),
         SectionCard(
           child: StatGrid([
-            Stat('TDS / TCS in AIS', formatInr(s.totalTds)),
+            Stat('TDS / TCS in ${s.label}', formatInr(s.totalTds)),
             if (salaryTds > 0) Stat('On salary', formatInr(salaryTds)),
             if (interestTds > 0) Stat('On interest', formatInr(interestTds)),
             if (otherTds > 0.5) Stat('Other TDS / TCS', formatInr(otherTds)),
@@ -103,18 +103,18 @@ class AisSection extends ConsumerWidget {
         if (comparisons.isNotEmpty) ...[
           const SizedBox(height: 10),
           SectionCard(
-            title: 'Interest: app vs AIS',
+            title: 'Interest: app vs ${s.label}',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final (i, cmp) in comparisons.indexed) ...[
                   if (i > 0) const Divider(height: 24),
-                  _ComparisonRow(cmp: cmp),
+                  _ComparisonRow(cmp: cmp, label: s.label),
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  'Banks report every quarter, so AIS lags a few months. The app\'s '
-                  'figure is counted up to the same date as AIS.',
+                  'Banks report every quarter, so ${s.label} lags a few months. The app\'s '
+                  'figure is counted up to the same date.',
                   style: t.bodySmall,
                 ),
               ],
@@ -139,7 +139,7 @@ class AisSection extends ConsumerWidget {
         if (others.isNotEmpty) ...[
           const SizedBox(height: 10),
           SectionCard(
-            title: 'Other information in AIS',
+            title: 'Other information in ${s.label}',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -155,7 +155,7 @@ class AisSection extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
-              'This AIS has no entries yet.',
+              'This ${s.label} has no entries yet.',
               style: t.bodyMedium?.copyWith(color: c.muted),
             ),
           ),
@@ -165,9 +165,12 @@ class AisSection extends ConsumerWidget {
 }
 
 class _ComparisonRow extends StatelessWidget {
-  const _ComparisonRow({required this.cmp});
+  const _ComparisonRow({required this.cmp, this.label = 'AIS'});
 
   final InterestComparison cmp;
+
+  /// "AIS" or "Form 26AS".
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -175,18 +178,18 @@ class _ComparisonRow extends StatelessWidget {
     final c = context.colors;
     final upTo = cmp.upTo == null ? '' : ' (to ${formatDayMonth(cmp.upTo!)})';
     final (String note, Color color) = switch (cmp.check) {
-      InterestCheck.matches => ('Matches AIS', c.gain),
+      InterestCheck.matches => ('Matches $label', c.gain),
       InterestCheck.aisHigher => (
-        'AIS shows ${formatInr(cmp.difference)} more: a deposit may be missing in the app',
+        '$label shows ${formatInr(cmp.difference)} more: a deposit may be missing in the app',
         c.warning,
       ),
       InterestCheck.aisLower => (
-        'AIS shows ${formatInr(-cmp.difference)} less: check the rate, or the bank hasn\'t reported yet',
+        '$label shows ${formatInr(-cmp.difference)} less: check the rate, or the bank hasn\'t reported yet',
         c.warning,
       ),
-      InterestCheck.notInAis => ('Not in AIS yet', c.muted),
+      InterestCheck.notInAis => ('Not in $label yet', c.muted),
       InterestCheck.notInApp => (
-        'In AIS but not in the app: add this deposit?',
+        'In $label but not in the app: add this deposit?',
         c.warning,
       ),
     };
@@ -205,9 +208,11 @@ class _ComparisonRow extends StatelessWidget {
                 child: Stat('App estimate$upTo', formatInr(cmp.appInterest)),
               ),
             if (cmp.check != InterestCheck.notInAis)
-              Expanded(child: Stat('AIS interest', formatInr(cmp.aisInterest))),
+              Expanded(
+                child: Stat('$label interest', formatInr(cmp.aisInterest)),
+              ),
             if (cmp.check != InterestCheck.notInAis)
-              Expanded(child: Stat('AIS TDS', formatInr(cmp.aisTds))),
+              Expanded(child: Stat('$label TDS', formatInr(cmp.aisTds))),
           ],
         ),
         const SizedBox(height: 6),

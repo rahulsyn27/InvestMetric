@@ -259,7 +259,71 @@ always step 1.
   - if nothing could be read, a "Copy text read from PDF" button helps fix the reader
 - **Theme:** dark navy with gold, plus light and auto modes (saved on the phone), and a navy launch
   screen.
-- **Quality:** `flutter analyze` reports no issues and **34 tests pass**.
+- **Pensions / annuities** (asset type `pension`, valued as a deposit): insurer chips (LIC, SBI
+  Life, ICICI Prudential Life) with example plans, purchase price, annuity rate typed from the
+  policy, payout frequency (monthly / quarterly / half-yearly / yearly), start date, optional end
+  date. Maths in `lib/logic/pension_math.dart`: payout = price × rate × months / 12, paid in
+  arrears; effective return if reinvested. Pension income is counted in the tax year it is
+  received, kept apart from bank interest (no TDS), and shown on the Tax tab and calendar.
+- **Trading accounts** (asset type `tradingAccount`, balance = cash): broker chips (Motilal Oswal
+  first), client code, demat BO/DP ID (last digits), cash. Stocks, funds and gold have an optional
+  `accountId` ("Held in"). The account page shows cash + linked holdings. Added by hand: no
+  broker API or password.
+- **Form 26AS import** (`lib/logic/form26as_parser.dart`): same screen as AIS with
+  `kind: StatementKind.form26as`; PDF (tries no password, then DOB as DDMMYYYY) or the TRACES `^`
+  text export. Saved in the same `ais` collection as `{memberId}_{year}_26as`. Built and tested
+  against a generated 26AS-like PDF, **not a real one yet**: check a real file and use "Copy text
+  read from PDF" if anything is missed.
+- **Tax estimate** (`lib/logic/tax_estimate.dart`, `TaxRules.newRegimeSlabs`): new regime, 87A
+  rebate with marginal relief, 4% cess, TDS/TCS/tax paid from 26AS (preferred) or AIS.
+- **Imports (Batch 1)**, from Holdings → import icon (`lib/ui/import_hub_screen.dart`):
+  - readers: `mf_cas_parser.dart` (CAMS/KFintech detailed + summary CAS), `demat_cas_parser.dart`
+    (NSDL/CDSL; quantity is the balance where qty × price ≈ value), `spreadsheet.dart` (CSV with
+    quotes/; /tab, own small .xlsx reader on `archive` + `xml`, header guessing). The `excel`
+    package can't be used: it needs an older `xml` than `syncfusion_flutter_pdf`.
+  - `import_plan.dart`: every reader produces `ImportItem`s → `planImport` matches them to existing
+    holdings (ISIN + folio/account, then AMFI code + folio, then type + name) and trading accounts
+    (demat ID last 4, else the only account at that broker) → `applyImport` writes holdings,
+    creates missing trading accounts, writes transactions with stable ids (no duplicates on
+    re-import) and an `ImportRecord` (`users/{uid}/imports`) → `undoImport` reverses it.
+  - transactions are stored in `users/{uid}/transactions` for Batch 2 (XIRR, capital gains).
+  - all three readers were tested on **generated** files, not real statements yet: the screens
+    have a "Copy text read from PDF" button for fixing a reader.
+- **Batches 2–6 (Dec 2026)** — see `docs/ROADMAP.md` for the full list:
+  - ledger: `holding_actions.dart` (buy / sell / dividend / bonus / split update the holding and
+    write a `Txn`; the first one records an "Opening balance"), `xirr.dart` (XIRR per holding,
+    member and family), income by month.
+  - tax: `capital_gains.dart` (FIFO lots, 12/24-month rules, debt funds after Apr 2023 at slab,
+    grandfathering via `fmv2018`, loss set-off, carried-forward losses in settings, harvesting,
+    tax if sold today); gains feed the tax estimate; AIS vs 26AS TDS check; CSV export.
+  - asset types: loan (subtracted from net worth), term/health cover (not in net worth),
+    foreign stock (price × FX; FX from Frankfurter), crypto (CoinGecko), ESOP, SIF, REIT,
+    gratuity (formula); pledged units; nominees on every holding.
+  - planning: `planning.dart` + Insights and Goals screens (allocation vs targets, liquidity,
+    concentration, regular-plan cost, net worth chart, what-if, prepay vs invest, retirement).
+  - safety: reminders (`flutter_local_notifications`, needs `compileSdk = 37`, desugaring and the
+    receivers in the manifest), privacy mode (`MoneyMask`), app lock (`local_auth`,
+    `MainActivity` is a `FlutterFragmentActivity`), nominee check, emergency asset map PDF,
+    export all data, delete all data.
+  - settings and goals live in `users/{uid}/settings/app` and `users/{uid}/goals`.
+- **Phase 1 for Dad's list (Dec 2026): correct numbers first**
+  - Passbook (`ledger.dart`, `ui/passbook.dart`): PPF, EPF, insurance and "Others" keep dated
+    `LedgerEntry`s inside the investment document; the value is always worked out from them.
+    PPF interest on the lowest balance from the 5th, EPF on the month's opening balance, credited
+    monthly / quarterly / half-yearly / yearly (`compounding`, default yearly = 31 March), rate
+    changes in `rateHistory`; "interest credited" entries replace the estimate for that tax year;
+    "balance per passbook" entries are checked against the app. Others: cash + money lent by
+    person. Insurance: premium log and next due date (frequency in `payout`).
+  - Shares/funds: units and average cost recomputed from transactions when the history is
+    complete (`historyComplete`); otherwise the Checks screen flags the mismatch.
+  - Holdings rows show units, average and current price, and P/L ₹ and %. Gold page shows average
+    purchase price, current market price and today's total value. Property: type, location,
+    purchase date, area; plots valued as area × current rate per sq ft.
+  - Accuracy: every price stores `priceSource` (AMFI, CoinGecko, CAS, Typed); every holding shows
+    where its value comes from; `checks.dart` + the Checks screen list numbers that don't add up
+    (transactions vs units, passbook differences, missing/old prices, AIS/26AS interest gaps);
+    money is rounded to paise when saved.
+- **Quality:** `flutter analyze` reports no issues and **136 tests pass**.
 
 ---
 

@@ -3,6 +3,7 @@ import '../core/money.dart';
 import '../core/tax_rules.dart';
 import '../models/investment.dart';
 import 'deposit_math.dart';
+import 'ledger.dart';
 
 enum EventKind { maturity, overdueMaturity, instalment, sip, payout, tax }
 
@@ -109,8 +110,22 @@ List<UpcomingEvent> upcomingEvents(
 
   for (final inv in investments.where((i) => !i.isClosed)) {
     if (inv.type.kind == ValuationKind.deposit) {
+      final isPension = inv.type == AssetType.pension;
       final m = inv.maturityDate;
-      if (m != null) {
+      if (m != null && isPension) {
+        // Pensions don't "mature": just show when the payouts stop.
+        if (!m.isBefore(from) && !m.isAfter(to)) {
+          out.add(
+            UpcomingEvent(
+              date: m,
+              kind: EventKind.payout,
+              title: 'Pension payouts end · ${inv.name}',
+              subtitle: inv.institution,
+              investment: inv,
+            ),
+          );
+        }
+      } else if (m != null) {
         final value = DepositMath.maturityValue(inv);
         if (m.isBefore(from)) {
           out.add(
@@ -161,13 +176,72 @@ List<UpcomingEvent> upcomingEvents(
           UpcomingEvent(
             date: payout.$1,
             kind: EventKind.payout,
-            title: 'Interest payout · ${inv.name}',
-            subtitle: 'Before TDS · ${formatInr(payout.$2)}',
+            title: isPension
+                ? 'Pension · ${inv.name}'
+                : 'Interest payout · ${inv.name}',
+            subtitle: isPension
+                ? [
+                    if (inv.institution.isNotEmpty) inv.institution,
+                    '${inv.payout.frequency} · taxable',
+                  ].join(' · ')
+                : 'Before TDS · ${formatInr(payout.$2)}',
             amount: payout.$2,
             investment: inv,
           ),
         );
       }
+    }
+    if (inv.type.isLiability) {
+      final day = inv.sipDay;
+      final emi = inv.monthlyInstalment;
+      final end = inv.maturityDate;
+      if (day != null && emi != null && emi > 0) {
+        final d = nextMonthlyDate(from, day);
+        if (!d.isAfter(to) && (end == null || !d.isAfter(end))) {
+          out.add(
+            UpcomingEvent(
+              date: d,
+              kind: EventKind.instalment,
+              title: 'EMI · ${inv.name}',
+              subtitle: inv.institution,
+              amount: emi,
+              investment: inv,
+            ),
+          );
+        }
+      }
+      continue;
+    }
+    if (inv.type == AssetType.insurance) {
+      final due = nextPremiumDue(inv, from);
+      if (due != null && !due.isAfter(to)) {
+        out.add(
+          UpcomingEvent(
+            date: due,
+            kind: EventKind.instalment,
+            title: 'Premium due · ${inv.name}',
+            subtitle: inv.institution,
+            amount: inv.monthlyInstalment,
+            investment: inv,
+          ),
+        );
+      }
+    }
+    if (inv.type.isProtection) {
+      final due = inv.maturityDate;
+      if (due != null && !due.isBefore(from) && !due.isAfter(to)) {
+        out.add(
+          UpcomingEvent(
+            date: due,
+            kind: EventKind.instalment,
+            title: 'Premium due · ${inv.name}',
+            subtitle: inv.institution,
+            amount: inv.investedAmount,
+            investment: inv,
+          ),
+        );
+      }
+      continue;
     }
     final sipDay = inv.sipDay;
     final sipAmount = inv.sipAmount;

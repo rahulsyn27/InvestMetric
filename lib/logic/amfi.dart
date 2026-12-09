@@ -11,6 +11,7 @@ class AmfiScheme {
     required this.date,
     this.fundHouse = '',
     this.category = '',
+    this.isins = const [],
   });
 
   final String code;
@@ -19,7 +20,16 @@ class AmfiScheme {
   final DateTime date;
   final String fundHouse;
   final String category;
+
+  /// Growth / payout ISIN and reinvestment ISIN.
+  final List<String> isins;
 }
+
+/// Finds schemes by ISIN (for linking imported funds to AMFI codes).
+Map<String, AmfiScheme> schemesByIsin(Iterable<AmfiScheme> all) => {
+  for (final s in all)
+    for (final i in s.isins) i: s,
+};
 
 const _months = {
   'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6, //
@@ -71,6 +81,10 @@ List<AmfiScheme> parseNavAll(String text) {
         date: date,
         fundHouse: fundHouse,
         category: category,
+        isins: [
+          for (final i in [f[1], f[2]])
+            if (RegExp(r'^IN[A-Z0-9]{10}$').hasMatch(i.trim())) i.trim(),
+        ],
       ),
     );
   }

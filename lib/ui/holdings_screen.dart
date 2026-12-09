@@ -3,10 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/money.dart';
 import '../data/providers.dart';
+import '../logic/pension_math.dart';
 import '../logic/valuation.dart';
 import '../models/investment.dart';
 import '../models/member.dart';
 import '../theme/app_theme.dart';
+import 'import_hub_screen.dart';
+import 'reconcile_screen.dart';
 import 'investment_detail_screen.dart';
 import 'investment_form_screen.dart';
 import 'price_refresh.dart';
@@ -38,12 +41,15 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
       groups.putIfAbsent(i.type, () => []).add(i);
     }
     final ordered = groups.entries.toList()
-      ..sort(
-        (a, b) => totalValuation(
+      ..sort((a, b) {
+        // Assets by value; loans and cover at the end.
+        final ka = a.key.isAsset ? 0 : 1, kb = b.key.isAsset ? 0 : 1;
+        if (ka != kb) return ka.compareTo(kb);
+        return sumValuation(
           b.value,
           today,
-        ).current.compareTo(totalValuation(a.value, today).current),
-      );
+        ).current.compareTo(sumValuation(a.value, today).current);
+      });
     final closedCount = all.where((i) => i.isClosed).length;
 
     return Scaffold(
@@ -51,7 +57,21 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
         title: const Text('Holdings'),
         actions: [
           IconButton(
-            tooltip: 'Refresh mutual fund prices',
+            tooltip: 'Import holdings',
+            onPressed: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const ImportHubScreen())),
+            icon: const Icon(Icons.file_download_outlined),
+          ),
+          IconButton(
+            tooltip: 'Checks',
+            onPressed: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const ReconcileScreen())),
+            icon: const Icon(Icons.fact_check_outlined),
+          ),
+          IconButton(
+            tooltip: 'Refresh prices',
             onPressed: () => refreshMutualFundPrices(context, ref),
             icon: const Icon(Icons.refresh),
           ),
@@ -83,10 +103,25 @@ class _HoldingsScreenState extends ConsumerState<HoldingsScreen> {
                     title: 'Nothing here yet',
                     message:
                         'Investments you add show up here, grouped by type.',
-                    action: FilledButton.icon(
-                      onPressed: () => startAddInvestment(context, ref),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add investment'),
+                    action: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () => startAddInvestment(context, ref),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add investment'),
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const ImportHubScreen(),
+                            ),
+                          ),
+                          icon: const Icon(Icons.file_download_outlined),
+                          label: const Text('Import from CAS or broker file'),
+                        ),
+                      ],
                     ),
                   )
                 : ListView.separated(
@@ -125,7 +160,7 @@ class _GroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final total = totalValuation(items, today);
+    final total = sumValuation(items, today);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -152,8 +187,21 @@ class _GroupCard extends StatelessWidget {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(formatInr(total.current), style: t.titleMedium),
-                    GainText(total, showAmount: false),
+                    Text(
+                      formatInr(
+                        type.isProtection
+                            ? items.fold(0.0, (a, i) => a + (i.sumAssured ?? 0))
+                            : total.current,
+                      ),
+                      style: t.titleMedium,
+                    ),
+                    if (type.isAsset)
+                      GainText(total, showAmount: false)
+                    else
+                      Text(
+                        type.isLiability ? 'owed' : 'cover',
+                        style: t.bodySmall,
+                      ),
                   ],
                 ),
               ],
@@ -182,9 +230,30 @@ class _HoldingRow extends StatelessWidget {
     if (inv.institution.isNotEmpty && inv.institution != inv.name) {
       parts.add(inv.institution);
     }
-    if (inv.type.kind == ValuationKind.deposit && inv.ratePct != null) {
+    if (inv.type == AssetType.pension) {
+      parts.add(
+        '${formatInr(PensionMath.payoutOf(inv))} ${inv.payout.frequency.toLowerCase()}',
+      );
+    } else if (inv.type.kind == ValuationKind.deposit && inv.ratePct != null) {
       parts.add('${inv.ratePct!.toStringAsFixed(2)}%');
     }
+    if (inv.type == AssetType.tradingAccount) {
+      // The row's value is the cash; the shares are under their own types.
+      parts.add('Cash balance');
+    }
+    if (inv.type.kind == ValuationKind.market && !inv.costUnknown) {
+      final u = inv.units ?? 0;
+      final unit = inv.type == AssetType.gold ? 'g/u' : 'units';
+      parts.add(
+        '${u == u.roundToDouble() ? u.toStringAsFixed(0) : u.toStringAsFixed(3)} $unit'
+        ' · avg ${formatInr(inv.avgCost ?? 0, decimals: 2)}'
+        '${inv.currentPrice == null ? '' : ' · now ${inv.isForeign ? '${inv.currency} ${inv.currentPrice!.toStringAsFixed(2)}' : formatInr(inv.currentPrice!, decimals: 2)}'}',
+      );
+    }
+    if (inv.type == AssetType.realEstate && inv.location.isNotEmpty) {
+      parts.add(inv.location);
+    }
+    if (inv.costUnknown) parts.add('Cost unknown');
     if (inv.isClosed) parts.add('Closed');
     return parts.join(' · ');
   }
@@ -218,7 +287,7 @@ class _HoldingRow extends StatelessWidget {
                     Text(
                       sub,
                       style: t.bodySmall,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                 ],
@@ -228,8 +297,18 @@ class _HoldingRow extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(formatInr(v.current), style: t.titleSmall),
-                GainText(v, showAmount: false),
+                Text(
+                  formatInr(
+                    inv.type.isProtection ? (inv.sumAssured ?? 0) : v.current,
+                  ),
+                  style: t.titleSmall,
+                ),
+                if (inv.type.isAsset)
+                  GainText(
+                    v,
+                    // Shares, funds, gold: show the P/L in ₹ and %.
+                    showAmount: inv.type.kind == ValuationKind.market,
+                  ),
               ],
             ),
             Icon(Icons.chevron_right, color: context.colors.muted),

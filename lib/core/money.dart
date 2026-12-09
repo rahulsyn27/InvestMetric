@@ -19,6 +19,7 @@ String _groupIndian(String digits) {
 /// `formatInr(1234567)` → `₹12,34,567`. With [showSign], positive values get
 /// a leading `+`. Negative values always get `−` (a real minus sign).
 String formatInr(num value, {int decimals = 0, bool showSign = false}) {
+  if (MoneyMask.hidden) return '₹ ••••';
   final negative = value < 0;
   final abs = value.abs();
   final fixed = abs.toStringAsFixed(decimals);
@@ -41,6 +42,7 @@ double _pow10(int n) {
 
 /// Short form for big numbers: ₹85,000 · ₹12.4 L · ₹1.25 Cr.
 String formatInrCompact(num value) {
+  if (MoneyMask.hidden) return '₹ ••••';
   final abs = value.abs();
   final sign = value < 0 ? '−' : '';
   if (abs >= 1e7) return '$sign₹${_trim((abs / 1e7).toStringAsFixed(2))} Cr';
@@ -69,3 +71,18 @@ double? parseAmount(String? input) {
   if (cleaned.isEmpty) return null;
   return double.tryParse(cleaned);
 }
+
+/// Privacy mode: when on, every rupee amount shows as "₹ ••••" (percentages
+/// stay), for opening the app in public. Set by the privacy setting.
+abstract final class MoneyMask {
+  static bool hidden = false;
+}
+
+/// Rounds to whole paise, the way banks and RTAs store money, so totals
+/// never drift by fractions of a paisa.
+double roundMoney(num v) => (v * 100).roundToDouble() / 100;
+
+/// Rounds a per-unit price to 4 decimals (NAVs are published to 4).
+double roundPrice(num v) => (v * 10000).roundToDouble() / 10000;
+
+double? roundMoneyOrNull(num? v) => v == null ? null : roundMoney(v);
